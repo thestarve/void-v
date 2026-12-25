@@ -804,14 +804,20 @@ def load_steam_shortcuts(user_dir: Path) -> Tuple[dict, set, set, int, Dict[str,
         data = {"shortcuts": {}}
 
     shortcuts = data.setdefault("shortcuts", {})
+    if not isinstance(shortcuts, dict):
+        raise ValueError("Invalid shortcuts.vdf: 'shortcuts' must be a dictionary.")
+
     existing_titles = set()
     existing_launch_opts = set()
     title_to_appid: Dict[str, int] = {}
     max_index = -1
 
     for idx_str, entry in shortcuts.items():
-        if idx_str.isdigit():
-            max_index = max(max_index, int(idx_str))
+        if not isinstance(entry, dict):
+            continue
+        index_text = str(idx_str)
+        if index_text.isdigit():
+            max_index = max(max_index, int(index_text))
         name = str(entry.get("AppName", entry.get("appname", ""))).strip()
         opts = str(entry.get("LaunchOptions", "")).strip().lower()
         raw_id = entry.get("appid")
@@ -1252,7 +1258,7 @@ class heroicToSteamApp:
             bg=PALETTE["bg_card"],
             fg=PALETTE["text_main"],
             font_size=9,
-            tooltip="Show only Heroic games not found in this account's shortcuts.vdf. Uncheck to show already-synced games too.",
+            tooltip="Show only Heroic games not found in this account's shortcuts.vdf. Uncheck to also show existing Heroic games and other Steam shortcuts.",
         ).pack(anchor="w", pady=2)
 
         make_checkbox(
@@ -1279,14 +1285,14 @@ class heroicToSteamApp:
         store_combo = ttk.Combobox(
             store_row,
             textvariable=self.store_filter_var,
-            values=["All", "Epic", "GOG", "Amazon", "Heroic-Sideload"],
+            values=["All", "Epic", "GOG", "Amazon", "Heroic-Sideload", "Steam shortcut"],
             state="readonly",
             style="Dark.TCombobox",
             width=16,
         )
         store_combo.pack(side="left", padx=4)
         store_combo.bind("<<ComboboxSelected>>", lambda _e: self.scan_libraries())
-        ToolTip(store_combo, "Show games from one Heroic store, or choose All to show every store.")
+        ToolTip(store_combo, "Filter by Heroic store, choose Steam shortcut for non-Heroic shortcuts, or choose All to include every source.")
 
         # Pack the bottom action bar before the expandable center area.
         action_bar = tk.Frame(parent, bg=PALETTE["bg_main"], padx=14, pady=4)
@@ -2412,30 +2418,41 @@ class heroicToSteamApp:
             )
             return
 
-        _data, _titles, _opts, _max_idx, title_to_appid = load_steam_shortcuts(user_dir)
+        data, _titles, _opts, _max_idx, _ = load_steam_shortcuts(user_dir)
+        shortcuts = data.get("shortcuts", {})
         targets: List[Tuple[str, int]] = []
-        seen_titles = set()
+        selected_shortcut_keys = set()
 
-        for game in self.already_synced:
-            if selected_only:
-                key = f"{game['runner']}:{game['app_name']}"
+        if selected_only:
+            for game in self.already_synced:
+                key = f"{game.get('runner', '')}:{game.get('app_name', '')}"
                 selected_var = self.game_vars.get(key)
-                if not selected_var or not selected_var.get():
-                    continue
+                shortcut_key = game.get("shortcut_key")
+                if selected_var and selected_var.get() and shortcut_key is not None:
+                    selected_shortcut_keys.add(str(shortcut_key))
 
-            t_low = game["title"].lower()
-            if t_low in title_to_appid and t_low not in seen_titles:
-                targets.append((game["title"], title_to_appid[t_low]))
-                seen_titles.add(t_low)
+        seen_appids = set()
+        for shortcut_key, shortcut in shortcuts.items():
+            if not isinstance(shortcut, dict):
+                continue
+            if selected_only and str(shortcut_key) not in selected_shortcut_keys:
+                continue
+
+            title = str(shortcut.get("AppName", shortcut.get("appname", ""))).strip()
+            appid = shortcut.get("appid")
+            if not title or not isinstance(appid, int) or isinstance(appid, bool) or appid in seen_appids:
+                continue
+            targets.append((title, appid))
+            seen_appids.add(appid)
 
         if not targets:
             if selected_only:
                 messagebox.showinfo(
                     "No synced games selected",
-                    "Select games already in Steam. Uncheck 'Only show games not already in Steam' to display them.",
+                    "Select an already-synced game with a Steam shortcut. Uncheck 'Only show games not already in Steam' to display them.",
                 )
             else:
-                messagebox.showinfo("Nothing to download", "No synced games were found for the selected account.")
+                messagebox.showinfo("Nothing to download", "No Steam shortcuts with a title and AppID were found for the selected account.")
             return
 
         self.log(f"[SteamGridDB] Downloading artwork for {len(targets)} game(s) already in Steam...")
@@ -2462,6 +2479,8 @@ class heroicToSteamApp:
         shortcuts = data.get("shortcuts", {})
         updated = 0
         for entry in shortcuts.values():
+            if not isinstance(entry, dict):
+                continue
             raw_id = entry.get("appid")
             if isinstance(raw_id, int) and raw_id in icon_paths:
                 if entry.get("icon") != icon_paths[raw_id]:
@@ -2645,18 +2664,46 @@ class heroicToSteamApp:
         active_patterns = self._get_active_patterns()
         games, filtered = collect_heroic_games(self.heroic_dir, active_patterns)
         self.filtered_games = filtered
-        _data, existing_titles, existing_opts, _max_idx, _t2id = load_steam_shortcuts(user_dir)
+        data, existing_titles, existing_opts, _max_idx, _t2id = load_steam_shortcuts(user_dir)
+        shortcuts = data.get("shortcuts", {})
 
         selected_store = self.store_filter_var.get()
         only_not_in_steam = bool(self.only_not_in_steam_var.get())
         quiet_filter = bool(self.quiet_filter_var.get())
 
         pending_all: List[Dict] = []
+        matched_heroic_titles = set()
+        matched_heroic_uris = set()
+        matched_shortcut_keys = set()
         for game in games:
             uri = game["launch_uri"].lower()
             in_steam = game["title"].lower() in existing_titles or any(uri in opt for opt in existing_opts)
             if in_steam:
-                self.already_synced.append(game)
+                matched_heroic_titles.add(game["title"].lower())
+                matched_heroic_uris.add(uri)
+                matching_shortcut = next(
+                    (
+                        (shortcut_key, shortcut)
+                        for shortcut_key, shortcut in shortcuts.items()
+                        if isinstance(shortcut, dict)
+                        and (
+                            str(shortcut.get("AppName", shortcut.get("appname", ""))).strip().lower()
+                            == game["title"].lower()
+                            or (
+                                uri
+                                and uri
+                                in str(shortcut.get("LaunchOptions", "")).strip().lower()
+                            )
+                        )
+                    ),
+                    None,
+                )
+                synced_game = dict(game)
+                if matching_shortcut:
+                    shortcut_key = matching_shortcut[0]
+                    matched_shortcut_keys.add(str(shortcut_key))
+                    synced_game["shortcut_key"] = str(shortcut_key)
+                self.already_synced.append(synced_game)
             else:
                 pending_all.append(game)
 
@@ -2665,6 +2712,39 @@ class heroicToSteamApp:
 
             if store_ok and steam_ok:
                 self.displayed_games.append(game)
+
+        if not only_not_in_steam:
+            for shortcut_key, shortcut in shortcuts.items():
+                if not isinstance(shortcut, dict):
+                    continue
+
+                key = str(shortcut_key)
+                title = str(shortcut.get("AppName", shortcut.get("appname", ""))).strip()
+                launch_options = str(shortcut.get("LaunchOptions", "")).strip()
+                launch_options_lower = launch_options.lower()
+                if (
+                    key in matched_shortcut_keys
+                    or (title and title.lower() in matched_heroic_titles)
+                    or any(uri and uri in launch_options_lower for uri in matched_heroic_uris)
+                ):
+                    continue
+
+                display_title = title or f"Untitled Steam shortcut {key}"
+                exe = str(shortcut.get("Exe", "")).strip()
+                shortcut_game = {
+                    "app_name": key,
+                    "title": display_title,
+                    "runner": "steam-shortcut",
+                    "store": "Steam shortcut",
+                    "launch_uri": launch_options or exe or f"steam-shortcut://{key}",
+                    "shortcut_key": key,
+                    "is_steam_shortcut": True,
+                }
+                self.already_synced.append(shortcut_game)
+
+                store_ok = selected_store in ("All", "Steam shortcut")
+                if store_ok:
+                    self.displayed_games.append(shortcut_game)
 
         self.last_pending_candidates = pending_all
 
@@ -2689,7 +2769,11 @@ class heroicToSteamApp:
             for game in self.displayed_games:
                 key = f"{game['runner']}:{game['app_name']}"
                 uri = game["launch_uri"].lower()
-                in_steam = game["title"].lower() in existing_titles or any(uri in opt for opt in existing_opts)
+                in_steam = (
+                    game.get("is_steam_shortcut", False)
+                    or game["title"].lower() in existing_titles
+                    or any(uri in opt for opt in existing_opts)
+                )
                 var = tk.BooleanVar(value=not in_steam)
                 self.game_vars[key] = var
 
@@ -2701,8 +2785,13 @@ class heroicToSteamApp:
                     command=self._update_selected_count,
                     bg=PALETTE["bg_main"],
                     fg=PALETTE["text_muted"] if in_steam else PALETTE["text_main"],
-                    font_size=9
-                    )
+                    font_size=9,
+                    tooltip=(
+                        f"Steam shortcut launch details: {game['launch_uri']}"
+                        if game.get("is_steam_shortcut")
+                        else f"Heroic launch URI: {game['launch_uri']}"
+                    ),
+                )
                 cb.pack(fill="x", padx=6, pady=1)
 
         self._update_selected_count()
@@ -2854,12 +2943,19 @@ class heroicToSteamApp:
         if not user_dir:
             return
 
-        to_add = [
+        selected_games = [
             g for g in self.displayed_games
             if self.game_vars.get(f"{g['runner']}:{g['app_name']}", tk.BooleanVar(value=False)).get()
         ]
+        to_add = [game for game in selected_games if not game.get("is_steam_shortcut")]
         if not to_add:
-            messagebox.showinfo("Nothing selected", "Select at least one game to add.")
+            if selected_games:
+                messagebox.showinfo(
+                    "No pending Heroic games selected",
+                    "Selected Steam shortcuts are already in Steam and cannot be added again. Use the artwork action to update their artwork.",
+                )
+            else:
+                messagebox.showinfo("Nothing selected", "Select at least one pending Heroic game to add.")
             return
 
         config_dir = user_dir / "config"
