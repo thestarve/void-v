@@ -54,6 +54,7 @@ PALETTE = {
     "text_muted": "#A1A1AA",    # Secondary text
     "border": "#3F3F46",        # Borders
     "danger": "#EF4444",
+    "attention": "#FAA215",
     "danger_fg": "#FFFFFF",
     "on_accent": "#FFFFFF",
     "on_green": "#09090B",
@@ -962,29 +963,129 @@ class heroicToSteamApp:
         }
         save_config(enabled_map, self.custom_patterns, sgdb_cfg)
 
+    def _configure_initial_window_size(self):
+        """Set initial and minimum window size (~82% height) before building child widgets."""
+        self.root.update_idletasks()
+        screen_w = self.root.winfo_screenwidth()
+        screen_h = self.root.winfo_screenheight()
+
+        base_w = screen_w if screen_w <= 2560 else 1920
+        base_h = screen_h if screen_h <= 1440 else 1080
+
+        win_w = max(920, min(int(base_w * 0.56), 1320))
+        max_h = max(560, base_h - 32)
+        win_h = max(560, min(int(base_h * 0.82), max_h))
+
+        self.root.minsize(920, 560)
+        self.root.geometry(f"{win_w}x{win_h}")
+
+    def _make_bordered_frame(
+        self,
+        parent: tk.Widget,
+        bg: str,
+        padx: int = 10,
+        pady: int = 8,
+    ) -> tk.Frame:
+        return tk.Frame(
+            parent,
+            bg=bg,
+            highlightbackground=PALETTE["border"],
+            highlightthickness=1,
+            padx=padx,
+            pady=pady,
+        )
+
+    def _bind_canvas_wheel(self, canvas: tk.Canvas, container: tk.Widget) -> None:
+        def _is_descendant(widget: Optional[tk.Misc], target_root: tk.Misc) -> bool:
+            curr = widget
+            while curr is not None:
+                if curr == target_root:
+                    return True
+                parent_name = curr.winfo_parent()
+                curr = curr.nametowidget(parent_name) if parent_name else None
+            return False
+
+        def _on_wheel(event: tk.Event) -> Optional[str]:
+            hovered = self.root.winfo_containing(event.x_root, event.y_root)
+            if not _is_descendant(hovered, container):
+                return None
+
+            num = getattr(event, "num", None)
+            delta = getattr(event, "delta", 0)
+            if num == 4:
+                canvas.yview_scroll(-3, "units")
+                return "break"
+            if num == 5:
+                canvas.yview_scroll(3, "units")
+                return "break"
+            if delta:
+                steps = int(-delta / 120) or (-1 if delta > 0 else 1)
+                canvas.yview_scroll(steps * 3, "units")
+                return "break"
+            return None
+
+        for seq in ("<Button-4>", "<Button-5>", "<MouseWheel>"):
+            self.root.bind_all(seq, _on_wheel, add="+")
+
+    def _make_scrollable_list(
+        self,
+        parent: tk.Widget,
+        height: int = 180,
+    ) -> Tuple[tk.Canvas, tk.Frame]:
+        wrap = self._make_bordered_frame(parent, bg=PALETTE["bg_main"], padx=0, pady=0)
+        wrap.pack(fill="both", expand=True, pady=2)
+
+        canvas = tk.Canvas(
+            wrap,
+            bg=PALETTE["bg_main"],
+            highlightthickness=0,
+            height=height,
+        )
+        scrollbar = ttk.Scrollbar(wrap, orient="vertical", command=canvas.yview)
+        inner = tk.Frame(canvas, bg=PALETTE["bg_main"])
+
+        inner.bind(
+            "<Configure>",
+            lambda _e, c=canvas: c.configure(scrollregion=c.bbox("all")),
+        )
+        win_id = canvas.create_window((0, 0), window=inner, anchor="nw")
+        canvas.bind(
+            "<Configure>",
+            lambda e, c=canvas, wid=win_id: c.itemconfigure(wid, width=e.width),
+            add="+",
+        )
+        canvas.configure(yscrollcommand=scrollbar.set)
+
+        canvas.pack(side="left", fill="both", expand=True)
+        scrollbar.pack(side="right", fill="y")
+        self._bind_canvas_wheel(canvas, wrap)
+        return canvas, inner
+
     def _build_ui(self):
         """Build the header, shared activity log, and main tabs."""
+        self._configure_initial_window_size()
+
         # 1. Header
-        header = tk.Frame(self.root, bg=PALETTE["bg_main"], padx=14, pady=8)
+        header = tk.Frame(self.root, bg=PALETTE["bg_main"], padx=14, pady=6)
         header.pack(side="top", fill="x")
 
         title_wrap = tk.Frame(header, bg=PALETTE["bg_main"])
         title_wrap.pack(side="left")
 
         tk.Label(
-          title_wrap,
-          text="Void V",
-          bg=PALETTE["bg_main"],
-          fg=PALETTE["text_main"],
-          font=("Sans", 14, "bold"),
+            title_wrap,
+            text="Void V",
+            bg=PALETTE["bg_main"],
+            fg=PALETTE["text_main"],
+            font=("Sans", 14, "bold"),
         ).pack(side="left")
 
         tk.Label(
-          title_wrap,
-          text="— Heroic → Steam Sync",
-          bg=PALETTE["bg_main"],
-          fg=PALETTE["text_muted"],
-          font=("Sans", 11),
+            title_wrap,
+            text="— Heroic → Steam Sync",
+            bg=PALETTE["bg_main"],
+            fg=PALETTE["text_muted"],
+            font=("Sans", 11),
         ).pack(side="left", padx=(6, 0), pady=(2, 0))
 
         self.status_badge = tk.Label(
@@ -1005,7 +1106,7 @@ class heroicToSteamApp:
         ).pack(side="right", padx=(0, 8))
 
         # 2. Shared activity log at the bottom (packed before the expandable notebook)
-        log_frame = tk.Frame(self.root, bg=PALETTE["bg_main"], padx=14, pady=4)
+        log_frame = tk.Frame(self.root, bg=PALETTE["bg_main"])
         log_frame.pack(side="bottom", fill="x", padx=14, pady=(0, 8))
 
         tk.Label(
@@ -1016,17 +1117,12 @@ class heroicToSteamApp:
             font=("Sans", 9, "bold"),
         ).pack(anchor="w")
 
-        log_border = tk.Frame(
-            log_frame,
-            bg=PALETTE["bg_secondary"],
-            highlightbackground=PALETTE["border"],
-            highlightthickness=1,
-        )
+        log_border = self._make_bordered_frame(log_frame, bg=PALETTE["bg_secondary"], padx=0, pady=0)
         log_border.pack(fill="x", pady=2)
 
         self.log_box = scrolledtext.ScrolledText(
             log_border,
-            height=3,
+            height=6,
             bg=PALETTE["bg_secondary"],
             fg=PALETTE["text_main"],
             font=("Monospace", 9),
@@ -1057,15 +1153,8 @@ class heroicToSteamApp:
     def _build_sync_tab(self, parent: tk.Frame):
         """Build filters, game selection, and actions for the Sync tab."""
         # Top bar: account selection and primary actions
-        top_bar = tk.Frame(
-            parent,
-            bg=PALETTE["bg_secondary"],
-            highlightbackground=PALETTE["border"],
-            highlightthickness=1,
-            padx=12,
-            pady=8,
-        )
-        top_bar.pack(side="top", fill="x", padx=14, pady=8)
+        top_bar = self._make_bordered_frame(parent, bg=PALETTE["bg_secondary"], padx=12, pady=6)
+        top_bar.pack(side="top", fill="x", padx=14, pady=(6, 4))
 
         tk.Label(
             top_bar,
@@ -1095,7 +1184,7 @@ class heroicToSteamApp:
 
         make_button(
             top_bar,
-            "Preview pending games (--dry-run)",
+            "Preview pending games",
             self.view_pending_dry_run,
             variant="purple",
             tooltip=(
@@ -1122,28 +1211,14 @@ class heroicToSteamApp:
         self.summary_label.pack(side="right")
 
         # Filters area (JUNK_PATTERNS and additional options)
-        filters_box = tk.Frame(
-            parent,
-            bg=PALETTE["bg_secondary"],
-            highlightbackground=PALETTE["border"],
-            highlightthickness=1,
-            padx=12,
-            pady=10,
-        )
+        filters_box = self._make_bordered_frame(parent, bg=PALETTE["bg_secondary"], padx=10, pady=6)
         filters_box.pack(side="top", fill="x", padx=14, pady=4)
 
-        left_card = tk.Frame(
-            filters_box,
-            bg=PALETTE["bg_card"],
-            highlightbackground=PALETTE["border"],
-            highlightthickness=1,
-            padx=10,
-            pady=8,
-        )
-        left_card.pack(side="left", fill="both", expand=True, padx=4)
+        left_card = self._make_bordered_frame(filters_box, bg=PALETTE["bg_card"], padx=10, pady=6)
+        left_card.pack(side="left", fill="both", expand=True, padx=(0, 4))
 
         junk_header = tk.Frame(left_card, bg=PALETTE["bg_card"])
-        junk_header.pack(fill="x", pady=2)
+        junk_header.pack(fill="x", pady=(0, 2))
 
         tk.Label(
             junk_header,
@@ -1172,7 +1247,7 @@ class heroicToSteamApp:
         patterns_grid = tk.Frame(left_card, bg=PALETTE["bg_card"])
         patterns_grid.pack(fill="x", pady=2)
 
-        cols = 4
+        cols = 6
         for idx, (label, _pat, _def, tip) in enumerate(DEFAULT_JUNK_ITEMS):
             r, c = divmod(idx, cols)
             cb = make_checkbox(
@@ -1185,14 +1260,14 @@ class heroicToSteamApp:
                 font_size=8,
                 tooltip=tip,
             )
-            cb.grid(row=r, column=c, sticky="w", padx=6, pady=2)
+            cb.grid(row=r, column=c, sticky="w", padx=6, pady=1)
 
         self.custom_patterns_frame = tk.Frame(left_card, bg=PALETTE["bg_card"])
-        self.custom_patterns_frame.pack(fill="x", pady=4)
+        self.custom_patterns_frame.pack(fill="x", pady=2)
         self._rebuild_custom_patterns_ui()
 
         btn_filter_row = tk.Frame(left_card, bg=PALETTE["bg_card"])
-        btn_filter_row.pack(fill="x", pady=4)
+        btn_filter_row.pack(fill="x", pady=(2, 0))
 
         make_button(
             btn_filter_row,
@@ -1210,15 +1285,8 @@ class heroicToSteamApp:
             tooltip="Remove custom rules and restore default filters. Demo will be unchecked by default.",
         ).pack(side="left", padx=4)
 
-        right_card = tk.Frame(
-            filters_box,
-            bg=PALETTE["bg_card"],
-            highlightbackground=PALETTE["border"],
-            highlightthickness=1,
-            padx=10,
-            pady=8,
-        )
-        right_card.pack(side="right", fill="y", padx=4)
+        right_card = self._make_bordered_frame(filters_box, bg=PALETTE["bg_card"], padx=10, pady=6)
+        right_card.pack(side="right", fill="y", padx=(4, 0))
 
         tk.Label(
             right_card,
@@ -1226,29 +1294,29 @@ class heroicToSteamApp:
             bg=PALETTE["bg_card"],
             fg=PALETTE["text_main"],
             font=("Sans", 10, "bold"),
-        ).pack(anchor="w", pady=2)
+        ).pack(anchor="w", pady=(0, 2))
 
         make_checkbox(
             right_card,
-            text="Hide filtered items in log (--quiet-filter)",
+            text="Hide filtered items in log",
             variable=self.quiet_filter_var,
             command=self.scan_libraries,
             bg=PALETTE["bg_card"],
             fg=PALETTE["text_main"],
             font_size=9,
             tooltip="Hide [FILTERED] log entries while scanning or previewing. This does not change which games are filtered.",
-        ).pack(anchor="w", pady=2)
+        ).pack(anchor="w", pady=1)
 
         make_checkbox(
             right_card,
-            text="Allow changes while Steam is running (--allow-steam-running)",
+            text="Allow changes while Steam is running",
             variable=self.allow_steam_running_var,
             command=self.refresh_steam_status,
             bg=PALETTE["bg_card"],
             fg=PALETTE["text_main"],
             font_size=9,
             tooltip="Allow shortcuts.vdf changes while Steam is open. Steam may overwrite those changes when it exits.",
-        ).pack(anchor="w", pady=2)
+        ).pack(anchor="w", pady=1)
 
         make_checkbox(
             right_card,
@@ -1259,7 +1327,7 @@ class heroicToSteamApp:
             fg=PALETTE["text_main"],
             font_size=9,
             tooltip="Show only Heroic games not found in this account's shortcuts.vdf. Uncheck to also show existing Heroic games and other Steam shortcuts.",
-        ).pack(anchor="w", pady=2)
+        ).pack(anchor="w", pady=1)
 
         make_checkbox(
             right_card,
@@ -1270,10 +1338,10 @@ class heroicToSteamApp:
             fg=PALETTE["green_hover"],
             font_size=9,
             tooltip="Automatically look up and download enabled artwork types for newly added games. Requires a SteamGridDB API key.",
-        ).pack(anchor="w", pady=2)
+        ).pack(anchor="w", pady=1)
 
         store_row = tk.Frame(right_card, bg=PALETTE["bg_card"])
-        store_row.pack(anchor="w", pady=4)
+        store_row.pack(anchor="w", pady=(4, 0))
         tk.Label(
             store_row,
             text="Store:",
@@ -1292,11 +1360,14 @@ class heroicToSteamApp:
         )
         store_combo.pack(side="left", padx=4)
         store_combo.bind("<<ComboboxSelected>>", lambda _e: self.scan_libraries())
-        ToolTip(store_combo, "Filter by Heroic store, choose Steam shortcut for non-Heroic shortcuts, or choose All to include every source.")
+        ToolTip(
+            store_combo,
+            "Filter by Heroic store, choose Steam shortcut for non-Heroic shortcuts, or choose All to include every source.",
+        )
 
         # Pack the bottom action bar before the expandable center area.
-        action_bar = tk.Frame(parent, bg=PALETTE["bg_main"], padx=14, pady=4)
-        action_bar.pack(side="bottom", fill="x", padx=14, pady=(2, 6))
+        action_bar = tk.Frame(parent, bg=PALETTE["bg_main"])
+        action_bar.pack(side="bottom", fill="x", padx=14, pady=(4, 6))
 
         self.info_footer = tk.Label(
             action_bar,
@@ -1331,21 +1402,14 @@ class heroicToSteamApp:
         self.sync_btn.pack(side="right")
 
         # Center area: Heroic library (left) + pending titles for JUNK_PATTERNS (right)
-        middle_panes = tk.Frame(parent, bg=PALETTE["bg_main"], padx=14, pady=4)
-        middle_panes.pack(side="top", fill="both", expand=True)
+        middle_panes = tk.Frame(parent, bg=PALETTE["bg_main"])
+        middle_panes.pack(side="top", fill="both", expand=True, padx=14, pady=4)
 
-        games_panel = tk.Frame(
-            middle_panes,
-            bg=PALETTE["bg_card"],
-            highlightbackground=PALETTE["border"],
-            highlightthickness=1,
-            padx=10,
-            pady=8,
-        )
-        games_panel.pack(side="left", fill="both", expand=True, padx=4)
+        games_panel = self._make_bordered_frame(middle_panes, bg=PALETTE["bg_card"], padx=10, pady=8)
+        games_panel.pack(side="left", fill="both", expand=True, padx=(0, 4))
 
         g_head = tk.Frame(games_panel, bg=PALETTE["bg_card"])
-        g_head.pack(fill="x", pady=2)
+        g_head.pack(fill="x", pady=(0, 2))
         tk.Label(
             g_head,
             text="Heroic library",
@@ -1370,39 +1434,13 @@ class heroicToSteamApp:
             tooltip="Select every game currently shown, including games already in Steam.",
         ).pack(side="right", padx=2)
 
-        g_canvas_wrap = tk.Frame(
-            games_panel,
-            bg=PALETTE["bg_main"],
-            highlightbackground=PALETTE["border"],
-            highlightthickness=1,
-        )
-        g_canvas_wrap.pack(fill="both", expand=True, pady=2)
-        self.games_canvas = tk.Canvas(
-            g_canvas_wrap,
-            bg=PALETTE["bg_main"],
-            highlightthickness=0,
-            height=130,
-        )
-        g_scroll = ttk.Scrollbar(g_canvas_wrap, orient="vertical", command=self.games_canvas.yview)
-        self.games_frame = tk.Frame(self.games_canvas, bg=PALETTE["bg_main"])
-        self.games_frame.bind("<Configure>", lambda _e: self.games_canvas.configure(scrollregion=self.games_canvas.bbox("all")))
-        self.games_canvas.create_window((0, 0), window=self.games_frame, anchor="nw")
-        self.games_canvas.configure(yscrollcommand=g_scroll.set)
-        self.games_canvas.pack(side="left", fill="both", expand=True)
-        g_scroll.pack(side="right", fill="y")
+        self.games_canvas, self.games_frame = self._make_scrollable_list(games_panel, height=180)
 
-        junk_panel = tk.Frame(
-            middle_panes,
-            bg=PALETTE["bg_card"],
-            highlightbackground=PALETTE["border"],
-            highlightthickness=1,
-            padx=10,
-            pady=8,
-        )
-        junk_panel.pack(side="right", fill="both", expand=True, padx=4)
+        junk_panel = self._make_bordered_frame(middle_panes, bg=PALETTE["bg_card"], padx=10, pady=8)
+        junk_panel.pack(side="right", fill="both", expand=True, padx=(4, 0))
 
         j_head = tk.Frame(junk_panel, bg=PALETTE["bg_card"])
-        j_head.pack(fill="x", pady=2)
+        j_head.pack(fill="x", pady=(0, 2))
         tk.Label(
             j_head,
             text="Pending games → JUNK_PATTERNS",
@@ -1421,47 +1459,13 @@ class heroicToSteamApp:
 
         tk.Label(
             junk_panel,
-            text="Click 'Preview pending games (--dry-run)', then check titles to add as filters:",
+            text="Click 'Preview pending games', then check titles to add as filters:",
             bg=PALETTE["bg_card"],
             fg=PALETTE["text_muted"],
             font=("Sans", 8),
-        ).pack(anchor="w", pady=2)
+        ).pack(anchor="w", pady=(0, 2))
 
-        j_canvas_wrap = tk.Frame(
-            junk_panel,
-            bg=PALETTE["bg_main"],
-            highlightbackground=PALETTE["border"],
-            highlightthickness=1,
-        )
-        j_canvas_wrap.pack(fill="both", expand=True, pady=2)
-        self.junk_canvas = tk.Canvas(
-            j_canvas_wrap,
-            bg=PALETTE["bg_main"],
-            highlightthickness=0,
-            height=130,
-        )
-        j_scroll = ttk.Scrollbar(j_canvas_wrap, orient="vertical", command=self.junk_canvas.yview)
-        self.junk_list_frame = tk.Frame(self.junk_canvas, bg=PALETTE["bg_main"])
-        self.junk_list_frame.bind("<Configure>", lambda _e: self.junk_canvas.configure(scrollregion=self.junk_canvas.bbox("all")))
-        self.junk_canvas.create_window((0, 0), window=self.junk_list_frame, anchor="nw")
-        self.junk_canvas.configure(yscrollcommand=j_scroll.set)
-        self.junk_canvas.pack(side="left", fill="both", expand=True)
-        j_scroll.pack(side="right", fill="y")
-
-    def _configure_initial_window_size(self):
-        """Set the initial and minimum window size based on available screen space."""
-        self.root.update_idletasks()
-        screen_w = self.root.winfo_screenwidth()
-        screen_h = self.root.winfo_screenheight()
-
-        base_w = screen_w if screen_w <= 2560 else 1920
-        base_h = screen_h if screen_h <= 1440 else 1080
-
-        win_w = max(920, min(int(base_w * 0.80), 1240))
-        win_h = max(560, min(int(base_h * 0.74), 740))
-
-        self.root.minsize(920, 560)
-        self.root.geometry(f"{win_w}x{win_h}")
+        self.junk_canvas, self.junk_list_frame = self._make_scrollable_list(junk_panel, height=180)
 
     def _build_sgdb_tab(self, parent: tk.Frame):
         """Build the SteamGridDB settings and connection test."""
@@ -1566,62 +1570,62 @@ class heroicToSteamApp:
             fg=PALETTE["text_main"],
             font_size=9,
             tooltip="When enabled, look up and download enabled artwork types for each newly added game.",
-        ).pack(anchor="w", pady=4)
+        ).pack(anchor="w", pady=1)
 
         make_checkbox(
             arts_card,
-            text="Vertical cover (Grid Portrait 600x900 → <appid>p)",
+            text="Vertical cover (Grid Portrait 600x900)",
             variable=self.sgdb_portrait_var,
             command=self._persist_all,
             bg=PALETTE["bg_card"],
             fg=PALETTE["text_main"],
             font_size=9,
             tooltip="The vertical cover shown in the main Steam library grid.",
-        ).pack(anchor="w", pady=2)
+        ).pack(anchor="w", pady=1)
 
         make_checkbox(
             arts_card,
-            text="Horizontal cover (Wide Grid 920x430 / 460x215 → <appid>)",
+            text="Horizontal cover (Wide Grid 920x430 / 460x215)",
             variable=self.sgdb_wide_var,
             command=self._persist_all,
             bg=PALETTE["bg_card"],
             fg=PALETTE["text_main"],
             font_size=9,
             tooltip="The horizontal cover used in recent-game lists and featured sections.",
-        ).pack(anchor="w", pady=2)
+        ).pack(anchor="w", pady=1)
 
         make_checkbox(
             arts_card,
-            text="Game header background (Hero → <appid>_hero)",
+            text="Game header background (Hero 3840x1240 )",
             variable=self.sgdb_hero_var,
             command=self._persist_all,
             bg=PALETTE["bg_card"],
             fg=PALETTE["text_main"],
             font_size=9,
             tooltip="The background image shown at the top of a game's Steam page.",
-        ).pack(anchor="w", pady=2)
+        ).pack(anchor="w", pady=1)
 
         make_checkbox(
             arts_card,
-            text="Transparent logo (Logo → <appid>_logo)",
+            text="Transparent logo (Logo 1280 px wide and/or 720 px tall)",
             variable=self.sgdb_logo_var,
             command=self._persist_all,
             bg=PALETTE["bg_card"],
             fg=PALETTE["text_main"],
             font_size=9,
             tooltip="The transparent game logo layered over the Steam header artwork.",
-        ).pack(anchor="w", pady=2)
+        ).pack(anchor="w", pady=1)
 
         make_checkbox(
             arts_card,
-            text="Game icon (Icon → <appid>_icon)",
+            text="Game icon (Icon 256x256 / 512x512)",
             variable=self.sgdb_icon_var,
             command=self._persist_all,
             bg=PALETTE["bg_card"],
             fg=PALETTE["text_main"],
             font_size=9,
             tooltip="The icon shown in the Steam library sidebar and for shortcuts.",
-        ).pack(anchor="w", pady=2)
+        ).pack(anchor="w", pady=1)
 
         batch_row = tk.Frame(arts_card, bg=PALETTE["bg_card"])
         batch_row.pack(anchor="w", pady=8)
@@ -2612,8 +2616,8 @@ class heroicToSteamApp:
         if running:
             if allow_running:
                 self.status_badge.config(
-                    text="● Steam running (--allow-steam-running)",
-                    bg=PALETTE["purple"],
+                    text="● Steam running (sync allowed)",
+                    bg=PALETTE["attention"],
                     fg=PALETTE["on_accent"],
                 )
                 set_button_enabled(self.sync_btn, bool(self.displayed_games))
@@ -2806,7 +2810,7 @@ class heroicToSteamApp:
         self.log(f"=== [--dry-run] Pending games (Steam ID {uid_str}) ===")
         for game in self.last_pending_candidates:
             self.log(f"  [PENDING] {game['title']} ({game['store']}) -> {game['launch_uri']}")
-        self.log(f"Pending total (--dry-run): {len(self.last_pending_candidates)} | No files were changed.")
+        self.log(f"Pending total: {len(self.last_pending_candidates)} | No files were changed.")
 
         for w in self.junk_list_frame.winfo_children():
             w.destroy()
