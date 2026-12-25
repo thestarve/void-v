@@ -15,6 +15,7 @@ env/
 
 # Dados locais, cache, configurações geradas e backups do app
 cache/
+mimeinfo.cache
 *.bak
 heroic_to_steam_filters.json
 api_config.json
