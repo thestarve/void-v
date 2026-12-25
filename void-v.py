@@ -1295,6 +1295,14 @@ class heroicToSteamApp:
         )
         self.info_footer.pack(side="left")
 
+        make_button(
+            action_bar,
+            "Baixar artes dos selecionados",
+            lambda: self.download_art_for_existing_steam_games(selected_only=True),
+            variant="card",
+            tooltip="Baixa artes somente dos jogos selecionados que já estão no Steam. Desmarque 'Apenas jogos que ainda não estão no Steam' para exibi-los.",
+        ).pack(side="right", padx=(0, 8))
+
         self.sync_btn = make_button(
             action_bar,
             "Adicionar selecionados ao Steam",
@@ -2375,7 +2383,7 @@ class heroicToSteamApp:
         self.log(f"[SteamGridDB] Concluído: {ok_count}/{len(items)} jogo(s) com artes salvas em {grid_dir}.")
         return icon_paths
     
-    def download_art_for_existing_steam_games(self):
+    def download_art_for_existing_steam_games(self, selected_only: bool = False):
         """Baixa artes para jogos já registrados nos atalhos da conta selecionada."""
         user_dir = self._get_current_user_dir()
         if not user_dir:
@@ -2390,13 +2398,25 @@ class heroicToSteamApp:
         seen_titles = set()
 
         for game in self.already_synced:
+            if selected_only:
+                key = f"{game['runner']}:{game['app_name']}"
+                selected_var = self.game_vars.get(key)
+                if not selected_var or not selected_var.get():
+                    continue
+
             t_low = game["title"].lower()
             if t_low in title_to_appid and t_low not in seen_titles:
                 targets.append((game["title"], title_to_appid[t_low]))
                 seen_titles.add(t_low)
 
         if not targets:
-            messagebox.showinfo("Nada para baixar", "Nenhum jogo sincronizado encontrado para a conta atual.")
+            if selected_only:
+                messagebox.showinfo(
+                    "Nada selecionado",
+                    "Selecione jogos já adicionados ao Steam. Desmarque 'Apenas jogos que ainda não estão no Steam' para exibi-los.",
+                )
+            else:
+                messagebox.showinfo("Nada para baixar", "Nenhum jogo sincronizado encontrado para a conta atual.")
             return
 
         self.log(f"[SteamGridDB] Baixando artes para {len(targets)} jogo(s) já no Steam...")
