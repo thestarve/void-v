@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Interface gráfica e CLI para sincronizar bibliotecas do Heroic Launcher com o Steam."""
+"""GUI and CLI for syncing Heroic Launcher libraries with Steam."""
 
 import argparse
 import io
@@ -29,8 +29,8 @@ except ImportError:
     root = tk.Tk()
     root.withdraw()
     messagebox.showerror(
-        "Dependência ausente",
-        "A biblioteca 'vdf' não foi encontrada.\nInstale no terminal com:\npip install --user vdf",
+        "Missing dependency",
+        "The 'vdf' library was not found.\nInstall it from a terminal with:\npip install --user vdf",
     )
     sys.exit(1)
 
@@ -40,19 +40,19 @@ except ImportError:
     requests = None
 
 
-# ==================== PALETA DE CORES PADRÃO ====================
+# ==================== DEFAULT COLOR PALETTE ====================
 
 PALETTE = {
-    "bg_main": "#18181B",       # Background principal
-    "bg_secondary": "#242428",  # Background secundário
-    "bg_card": "#303036",       # Cards e painéis
-    "purple": "#9500FF",        # Purple principal
-    "purple_hover": "#AD33FF",  # Purple hover
-    "green": "#00D68F",         # Green principal
-    "green_hover": "#33E0A5",   # Green hover
-    "text_main": "#F4F4F5",     # Texto principal
-    "text_muted": "#A1A1AA",    # Texto secundário
-    "border": "#3F3F46",        # Bordas
+    "bg_main": "#18181B",       # Main background
+    "bg_secondary": "#242428",  # Secondary background
+    "bg_card": "#303036",       # Cards and panels
+    "purple": "#9500FF",        # Primary purple
+    "purple_hover": "#AD33FF",  # Purple hover state
+    "green": "#00D68F",         # Primary green
+    "green_hover": "#33E0A5",   # Green hover state
+    "text_main": "#F4F4F5",     # Primary text
+    "text_muted": "#A1A1AA",    # Secondary text
+    "border": "#3F3F46",        # Borders
     "danger": "#EF4444",
     "danger_fg": "#FFFFFF",
     "on_accent": "#FFFFFF",
@@ -60,29 +60,29 @@ PALETTE = {
 }
 
 
-# ==================== CONFIGURAÇÕES PADRÃO & TOOLTIPS ====================
+# ==================== DEFAULT SETTINGS & TOOLTIPS ====================
 
 # (label, regex, default_enabled, tooltip)
 DEFAULT_JUNK_ITEMS: List[Tuple[str, str, bool, str]] = [
-    ("Redistributables", r"\bredistributable(s)?\b", True, "Filtra pacotes de dependências como VC++ Redistributables ou runtimes."),
-    ("Redist", r"\bredist\b", True, "Filtra entradas marcadas como 'redist' que não são jogos jogáveis."),
-    ("Dedicated Server", r"\bdedicated\s*server\b", True, "Filtra servidores dedicados (ex.: Dedicated Server)."),
-    ("Server Tools", r"\bserver\s*tool(s)?\b", True, "Filtra ferramentas auxiliares de servidor."),
-    ("Soundtrack", r"\bsoundtrack\b", True, "Filtra trilhas sonoras avulsas."),
-    ("OST", r"\bost\b", True, "Filtra abreviações de Original Soundtrack (OST)."),
-    ("Artbook", r"\bartbook\b", True, "Filtra livros de arte digitais."),
-    ("Wallpapers", r"\bwallpapers?\b", True, "Filtra pacotes de papéis de parede."),
-    ("Public Testing", r"\bpublic\s*testing\b", True, "Filtra ramificações de teste público (ex.: Public Testing)."),
-    ("Playtest", r"\bplaytest\b", True, "Filtra versões de playtest temporário."),
-    ("Closed Beta", r"\bclosed\s*beta\b", True, "Filtra builds de beta fechado."),
-    ("Open Beta", r"\bopen\s*beta\b", True, "Filtra builds de beta aberto."),
-    ("Beta Testing", r"\bbeta\s*test(ing)?\b", True, "Filtra entradas de testes beta."),
-    ("PTS", r"\bpts\b", True, "Filtra Public Test Servers / realms (PTS)."),
-    ("SDK", r"\bsdk\b", True, "Filtra kits de desenvolvimento (SDK)."),
-    ("Level Editor", r"\blevel\s*editor\b", True, "Filtra editores de fases/mapas."),
-    ("Mod Kit", r"\bmod\s*kit\b", True, "Filtra ferramentas de criação de mods."),
-    ("Benchmark Tool", r"\bbenchmark\s*tool\b", True, "Filtra ferramentas de benchmark isoladas."),
-    ("Demo", r"\bdemo\b", False, "Filtra jogos com 'Demo' no título. Desmarcado por padrão para manter demos."),
+    ("Redistributables", r"\bredistributable(s)?\b", True, "Filters dependency packages such as VC++ Redistributables and runtimes."),
+    ("Redist", r"\bredist\b", True, "Filters entries marked 'redist' that are not playable games."),
+    ("Dedicated Server", r"\bdedicated\s*server\b", True, "Filters dedicated server entries (for example, Dedicated Server)."),
+    ("Server Tools", r"\bserver\s*tool(s)?\b", True, "Filters auxiliary server tools."),
+    ("Soundtrack", r"\bsoundtrack\b", True, "Filters standalone soundtracks."),
+    ("OST", r"\bost\b", True, "Filters entries containing the abbreviation Original Soundtrack (OST)."),
+    ("Artbook", r"\bartbook\b", True, "Filters digital artbooks."),
+    ("Wallpapers", r"\bwallpapers?\b", True, "Filters wallpaper packs."),
+    ("Public Testing", r"\bpublic\s*testing\b", True, "Filters public testing branches (for example, Public Testing)."),
+    ("Playtest", r"\bplaytest\b", True, "Filters temporary playtest builds."),
+    ("Closed Beta", r"\bclosed\s*beta\b", True, "Filters closed beta builds."),
+    ("Open Beta", r"\bopen\s*beta\b", True, "Filters open beta builds."),
+    ("Beta Testing", r"\bbeta\s*test(ing)?\b", True, "Filters beta testing entries."),
+    ("PTS", r"\bpts\b", True, "Filters Public Test Servers or realms (PTS)."),
+    ("SDK", r"\bsdk\b", True, "Filters software development kits (SDKs)."),
+    ("Level Editor", r"\blevel\s*editor\b", True, "Filters level and map editors."),
+    ("Mod Kit", r"\bmod\s*kit\b", True, "Filters mod creation tools."),
+    ("Benchmark Tool", r"\bbenchmark\s*tool\b", True, "Filters standalone benchmarking tools."),
+    ("Demo", r"\bdemo\b", False, "Filters titles containing 'Demo'. Disabled by default so demos remain visible."),
 ]
 
 BLOCKED_APP_NAMES = {
@@ -94,13 +94,13 @@ SGDB_BASE_URL = "https://www.steamgriddb.com/api/v2"
 SGDB_API_KEY_URL = "https://www.steamgriddb.com/profile/preferences/api"
 
 
-# ==================== TOOLTIP & COMPONENTES VISUAIS ====================
+# ==================== TOOLTIPS & VISUAL COMPONENTS ====================
 
 class ToolTip:
-    """Exibe uma dica leve ao passar o ponteiro sobre um widget."""
+    """Show a lightweight hint when the pointer hovers over a widget."""
 
     def __init__(self, widget: tk.Widget, text: str):
-        """Associa os eventos de entrada, saída e clique ao tooltip."""
+        """Bind enter, leave, and click events to the tooltip."""
         self.widget = widget
         self.text = text
         self.tip_window: Optional[tk.Toplevel] = None
@@ -109,7 +109,7 @@ class ToolTip:
         widget.bind("<ButtonPress>", self._hide, add="+")
 
     def _show(self, _event=None):
-        """Cria e posiciona a janela do tooltip quando o ponteiro entra no widget."""
+        """Create and position the tooltip window when the pointer enters the widget."""
         if self.tip_window or not self.text:
             return
         x = self.widget.winfo_rootx() + 10
@@ -135,7 +135,7 @@ class ToolTip:
         self.tip_window = tw
 
     def _hide(self, _event=None):
-        """Fecha a janela do tooltip quando ela não é mais necessária."""
+        """Close the tooltip window when it is no longer needed."""
         if self.tip_window:
             self.tip_window.destroy()
             self.tip_window = None
@@ -148,7 +148,7 @@ def make_button(
     variant: str = "card",
     tooltip: str = "",
 ) -> tk.Label:
-    """Cria um botão visual consistente com suporte a hover e estado desabilitado."""
+    """Create a consistently styled button with hover and disabled states."""
     if variant == "purple":
         bg = PALETTE["purple"]
         hover = PALETTE["purple_hover"]
@@ -184,17 +184,17 @@ def make_button(
     btn._fg_normal = fg  # type: ignore[attr-defined]
 
     def on_enter(_e):
-        """Aplica a cor de hover enquanto o botão está ativo."""
+        """Apply the hover color while the button is enabled."""
         if btn._enabled:  # type: ignore[attr-defined]
             btn.configure(bg=btn._bg_hover)  # type: ignore[attr-defined]
 
     def on_leave(_e):
-        """Restaura a cor normal ao retirar o ponteiro do botão."""
+        """Restore the normal color when the pointer leaves the button."""
         if btn._enabled:  # type: ignore[attr-defined]
             btn.configure(bg=btn._bg_normal)  # type: ignore[attr-defined]
 
     def on_click(_e):
-        """Executa o comando associado somente quando o botão está ativo."""
+        """Run the associated command only while the button is enabled."""
         if btn._enabled:  # type: ignore[attr-defined]
             command()
 
@@ -209,7 +209,7 @@ def make_button(
 
 
 def set_button_enabled(btn: tk.Label, enabled: bool):
-    """Ativa ou desativa visualmente um botão criado por make_button."""
+    """Enable or disable a button created by make_button."""
     btn._enabled = enabled  # type: ignore[attr-defined]
     if enabled:
         btn.configure(
@@ -235,7 +235,7 @@ def make_checkbox(
     font_size: int = 9,
     tooltip: str = "",
 ) -> tk.Checkbutton:
-    """Cria um checkbox do tema escuro com comando e dica opcionais."""
+    """Create a dark-themed checkbox with an optional command and tooltip."""
     cb = tk.Checkbutton(
         parent,
         text=text,
@@ -257,10 +257,10 @@ def make_checkbox(
     return cb
 
 
-# ==================== PERSISTÊNCIA ====================
+# ==================== PERSISTENCE ====================
 
 def load_config() -> Dict:
-    """Carrega filtros e preferências locais, aplicando os padrões seguros em caso de ausência."""
+    """Load local filters and preferences, using safe defaults when none are available."""
     enabled_map = {label: default_en for label, _pat, default_en, _tip in DEFAULT_JUNK_ITEMS}
     custom_patterns: List[Dict[str, object]] = []
     sgdb_cfg = {
@@ -310,7 +310,7 @@ def save_config(
     custom_patterns: List[Dict[str, object]],
     sgdb_cfg: Dict[str, object],
 ):
-    """Persiste filtros e preferências no arquivo JSON localizado junto ao aplicativo."""
+    """Save filters and preferences to the JSON file beside the application."""
     payload = {
         "enabled_patterns": enabled_map,
         "custom_patterns": custom_patterns,
@@ -322,7 +322,7 @@ def save_config(
 # ==================== STEAMGRIDDB CLIENT ====================
 
 def _sgdb_headers(api_key: str) -> Dict[str, str]:
-    """Monta os cabeçalhos de autenticação usados pela API do SteamGridDB."""
+    """Build the authentication headers used by the SteamGridDB API."""
     return {
         "Authorization": f"Bearer {api_key.strip()}",
         "Accept": "application/json",
@@ -330,11 +330,11 @@ def _sgdb_headers(api_key: str) -> Dict[str, str]:
 
 
 def test_sgdb_api_key(api_key: str) -> Tuple[bool, str]:
-    """Valida uma chave consultando o endpoint público de autocomplete."""
+    """Validate an API key by querying the public autocomplete endpoint."""
     if not api_key or not api_key.strip():
-        return False, "Informe uma API Key do SteamGridDB."
+        return False, "Enter a SteamGridDB API key."
     if requests is None:
-        return False, "Biblioteca 'requests' não instalada (pip install --user requests)."
+        return False, "The 'requests' library is not installed (pip install --user requests)."
     try:
         resp = requests.get(
             f"{SGDB_BASE_URL}/search/autocomplete/Portal",
@@ -342,23 +342,23 @@ def test_sgdb_api_key(api_key: str) -> Tuple[bool, str]:
             timeout=10,
         )
         if resp.status_code == 200:
-            return True, "API Key válida e conectada ao SteamGridDB."
+            return True, "API key is valid and connected to SteamGridDB."
         if resp.status_code in (401, 403):
-            return False, "API Key inválida ou sem permissão (HTTP 401/403)."
-        return False, f"Resposta inesperada do SteamGridDB (HTTP {resp.status_code})."
+            return False, "API key is invalid or unauthorized (HTTP 401/403)."
+        return False, f"Unexpected SteamGridDB response (HTTP {resp.status_code})."
     except Exception as exc:
-        return False, f"Falha de conexão com o SteamGridDB: {exc}"
+        return False, f"Could not connect to SteamGridDB: {exc}"
 
 
 def _clean_search_title(title: str) -> str:
-    """Remove metadados entre parênteses e normaliza espaços para melhorar a busca."""
+    """Remove bracketed metadata and normalize whitespace to improve search results."""
     cleaned = re.sub(r"\s*[\(\[\{].*?[\)\]\}]\s*", " ", title or "")
     cleaned = re.sub(r"\s+", " ", cleaned).strip()
     return cleaned or title.strip()
 
 
 def _pick_image_url(endpoint_path: str, api_key: str, params: Optional[Dict[str, str]] = None) -> Optional[str]:
-    """Consulta um tipo de arte e retorna a URL do primeiro resultado disponível."""
+    """Query an artwork endpoint and return the first available image URL."""
     if requests is None:
         return None
     try:
@@ -383,7 +383,7 @@ def _pick_image_url(endpoint_path: str, api_key: str, params: Optional[Dict[str,
 
 
 def _save_image_from_url(url: str, target_base: Path) -> Optional[str]:
-    """Baixa uma arte, remove versões anteriores e preserva a extensão apropriada."""
+    """Download artwork, remove older versions, and preserve the appropriate file extension."""
     if requests is None:
         return None
     try:
@@ -417,11 +417,11 @@ def download_steamgriddb_art_for_game(
     api_key: str,
     art_options: Dict[str, bool],
 ) -> Tuple[bool, List[str], str]:
-    """Localiza um jogo no SteamGridDB e baixa apenas os tipos de arte habilitados sem sobrescrever existentes."""
+    """Find a game on SteamGridDB and download enabled artwork types without overwriting existing files."""
     if not api_key or not api_key.strip():
-        return False, [], "API Key do SteamGridDB não configurada."
+        return False, [], "SteamGridDB API key is not configured."
     if requests is None:
-        return False, [], "Biblioteca 'requests' não instalada."
+        return False, [], "The 'requests' library is not installed."
 
     grid_dir.mkdir(parents=True, exist_ok=True)
     unsigned_id = signed_appid & 0xFFFFFFFF
@@ -455,7 +455,7 @@ def download_steamgriddb_art_for_game(
             continue
 
     if game_id is None:
-        return False, [], f"Jogo não encontrado no SteamGridDB para '{title}'."
+        return False, [], f"Game '{title}' was not found on SteamGridDB."
 
     if art_options.get("grid_portrait", True):
         existing = _existing_art_file(grid_dir, f"{unsigned_id}p")
@@ -515,21 +515,21 @@ def download_steamgriddb_art_for_game(
                     saved_files.append(fname)
 
     if not saved_files and skipped_existing:
-        return True, skipped_existing, f"'{matched_name}' -> mantidas artes existentes ({', '.join(skipped_existing)})"
+        return True, skipped_existing, f"'{matched_name}' -> kept existing artwork ({', '.join(skipped_existing)})"
 
     if not saved_files:
-        return False, [], f"Encontrado '{matched_name}', mas nenhuma arte disponível."
+        return False, [], f"Found '{matched_name}', but no artwork is available."
 
     msg = f"'{matched_name}' -> {', '.join(saved_files)}"
     if skipped_existing:
-        msg += f" (mantidas: {', '.join(skipped_existing)})"
+        msg += f" (kept existing: {', '.join(skipped_existing)})"
     return True, saved_files, msg
 
 
-# ==================== LÓGICA BACKEND ====================
+# ==================== BACKEND LOGIC ====================
 
 def discover_heroic_dirs() -> List[Path]:
-    """Retorna diretórios existentes do Heroic (nativo e Flatpak), sem duplicatas."""
+    """Return existing Heroic directories (native and Flatpak) without duplicates."""
     home = Path.home()
     candidates = [
         home / ".config" / "heroic",
@@ -546,7 +546,7 @@ def discover_heroic_dirs() -> List[Path]:
 
 
 def discover_steam_dirs() -> List[Path]:
-    """Retorna diretórios base existentes do Steam (nativo e Flatpak) que contenham steamapps ou config."""
+    """Return existing Steam base directories (native and Flatpak) containing steamapps or config."""
     home = Path.home()
     candidates = [
         home / ".local" / "share" / "Steam",
@@ -559,14 +559,14 @@ def discover_steam_dirs() -> List[Path]:
     for p in candidates:
         resolved = p.expanduser().resolve()
         if resolved not in seen and resolved.is_dir():
-            # Garante que não é um diretório vazio aleatório
+            # Ignore unrelated empty directories.
             if (resolved / "steamapps").is_dir() or (resolved / "config").is_dir():
                 seen.add(resolved)
                 found.append(resolved)
     return found
 
 def get_active_patterns(enabled_map: Dict[str, bool], custom_patterns: List[Dict[str, object]]) -> List[Tuple[str, str]]:
-    """Combina filtros padrão habilitados e regras personalizadas válidas."""
+    """Combine enabled default filters with valid custom rules."""
     active: List[Tuple[str, str]] = []
     for label, pattern, _default, _tip in DEFAULT_JUNK_ITEMS:
         if enabled_map.get(label, False):
@@ -582,12 +582,12 @@ def is_junk_item(
     app_name: str,
     active_patterns: List[Tuple[str, str]],
 ) -> Tuple[bool, str]:
-    """Verifica se um título deve ser ocultado por uma regra de filtro."""
+    """Check whether a title should be hidden by a filter rule."""
     app_norm = (app_name or "").strip().lower()
     title_norm = (title or "").strip().lower()
 
     if app_norm in BLOCKED_APP_NAMES:
-        return True, f"app_name bloqueado ({app_name})"
+        return True, f"blocked app_name ({app_name})"
 
     for label, pattern in active_patterns:
         try:
@@ -600,7 +600,7 @@ def is_junk_item(
 
 
 def get_running_steam_processes() -> List[str]:
-    """Detecta processos Steam ativos sem incluir o próprio aplicativo."""
+    """Detect active Steam processes, excluding this application."""
     found: List[str] = []
     current_pid = os.getpid()
     parent_pid = os.getppid()
@@ -661,7 +661,7 @@ def get_running_steam_processes() -> List[str]:
 
 
 def get_heroic_config_dir() -> Optional[Path]:
-    """Retorna o diretório principal configurado do Heroic, quando disponível."""
+    """Return the configured Heroic directory, if available."""
     candidates = [
         Path.home() / ".config" / "heroic",
         Path.home() / ".var" / "app" / "com.heroicgameslauncher.hgl" / "config" / "heroic",
@@ -673,7 +673,7 @@ def get_heroic_config_dir() -> Optional[Path]:
 
 
 def get_steam_userdata_dirs() -> List[Path]:
-    """Lista contas Steam válidas encontradas nas instalações nativas ou Flatpak."""
+    """List valid Steam accounts found in native or Flatpak installations."""
     candidates = [
     Path.home() / ".local" / "share" / "Steam" / "userdata",
     Path.home() / ".steam" / "steam" / "userdata",
@@ -695,7 +695,7 @@ def get_steam_userdata_dirs() -> List[Path]:
 
 
 def load_json(path: Path):
-    """Lê um JSON local e retorna None silenciosamente quando o arquivo é inválido ou ausente."""
+    """Read a local JSON file, returning None if it is missing or invalid."""
     if not path.exists():
         return None
     try:
@@ -709,13 +709,13 @@ def collect_heroic_games(
     heroic_dir: Path,
     active_patterns: List[Tuple[str, str]],
 ) -> Tuple[List[Dict], List[Dict]]:
-    """Coleta jogos de todos os stores suportados e separa títulos descartados pelos filtros."""
+    """Collect games from supported stores and separate titles rejected by filters."""
     games: List[Dict] = []
     filtered: List[Dict] = []
     seen_keys = set()
 
     def add_game(app_name: str, title: str, runner: str, store_label: str):
-        """Normaliza e adiciona um título às listas de jogos ou filtrados."""
+        """Normalize a title and add it to the games or filtered list."""
         if not app_name or not title:
             return
         clean_title = str(title).strip()
@@ -740,7 +740,7 @@ def collect_heroic_games(
             games.append(entry)
 
     leg_cache = load_json(heroic_dir / "store_cache" / "legendary_library.json")
-    # Prioriza o cache completo; usa os metadados individuais como fallback offline.
+    # Prefer the full cache; use individual metadata files as an offline fallback.
     if leg_cache and isinstance(leg_cache, dict):
         items = leg_cache.get("library", [])
         if isinstance(items, list):
@@ -757,7 +757,7 @@ def collect_heroic_games(
                     add_game(data.get("app_name"), data.get("app_title"), "legendary", "Epic")
 
     gog_cache = load_json(heroic_dir / "store_cache" / "gog_library.json")
-    # O formato GOG varia entre versões do Heroic, por isso aceita games e library.
+    # The GOG format varies between Heroic versions, so accept both games and library.
     if gog_cache and isinstance(gog_cache, dict):
         items = gog_cache.get("games", []) or gog_cache.get("library", [])
         if isinstance(items, list):
@@ -765,7 +765,7 @@ def collect_heroic_games(
                 add_game(item.get("app_name"), item.get("title"), "gog", "GOG")
 
     nile_cache = load_json(heroic_dir / "store_cache" / "nile_library.json")
-    # A integração Nile fornece os títulos da loja Amazon.
+    # The Nile integration provides titles from the Amazon store.
     if nile_cache and isinstance(nile_cache, dict):
         items = nile_cache.get("library", [])
         if isinstance(items, list):
@@ -773,7 +773,7 @@ def collect_heroic_games(
                 add_game(item.get("app_name"), item.get("title"), "nile", "Amazon")
 
     sideload_data = load_json(heroic_dir / "sideload_apps" / "library.json")
-    # Jogos adicionados manualmente pelo Heroic são tratados como uma loja própria.
+    # Games added manually through Heroic are treated as a separate store.
     if sideload_data and isinstance(sideload_data, dict):
         items = sideload_data.get("games", [])
         if isinstance(items, list):
@@ -785,7 +785,7 @@ def collect_heroic_games(
 
 
 def generate_steam_appid(exe: str, app_name: str) -> int:
-    """Gera o AppID não Steam estável usado pelo formato Steam shortcuts."""
+    """Generate the stable non-Steam AppID used by the Steam shortcuts format."""
     raw = (exe + app_name).encode("utf-8")
     crc = zlib.crc32(raw) & 0xFFFFFFFF
     unsigned_id = (crc | 0x80000000) & 0xFFFFFFFF
@@ -795,7 +795,7 @@ def generate_steam_appid(exe: str, app_name: str) -> int:
 
 
 def load_steam_shortcuts(user_dir: Path) -> Tuple[dict, set, set, int, Dict[str, int]]:
-    """Lê o shortcuts.vdf e devolve dados e índices úteis para detectar duplicatas."""
+    """Read shortcuts.vdf and return its data and indexes used for duplicate detection."""
     shortcuts_path = user_dir / "config" / "shortcuts.vdf"
     if shortcuts_path.exists():
         with open(shortcuts_path, "rb") as f:
@@ -825,13 +825,13 @@ def load_steam_shortcuts(user_dir: Path) -> Tuple[dict, set, set, int, Dict[str,
     return data, existing_titles, existing_launch_opts, max_index, title_to_appid
 
 
-# ==================== INTERFACE VISUAL ====================
+# ==================== USER INTERFACE ====================
 
 class heroicToSteamApp:
-    """Aplicação Tkinter que coordena a interface, filtros e operações de sincronização."""
+    """Tkinter application coordinating the interface, filters, and sync operations."""
 
     def __init__(self, root: tk.Tk):
-        """Inicializa estado, tema, interface e dados iniciais da aplicação."""
+        """Initialize application state, theme, interface, and initial data."""
         self.root = root
         self.root.title("Void V — Heroic → Steam Sync")
         self.root.configure(bg=PALETTE["bg_main"])
@@ -865,7 +865,7 @@ class heroicToSteamApp:
         self.allow_steam_running_var = tk.BooleanVar(value=False)
         self.quiet_filter_var = tk.BooleanVar(value=False)
         self.only_not_in_steam_var = tk.BooleanVar(value=True)
-        self.store_filter_var = tk.StringVar(value="Todas")
+        self.store_filter_var = tk.StringVar(value="All")
 
         self.heroic_dir: Optional[Path] = get_heroic_config_dir()
         self.user_dirs: List[Path] = get_steam_userdata_dirs()
@@ -885,7 +885,7 @@ class heroicToSteamApp:
         self.scan_libraries()
 
     def _setup_styles(self):
-        """Configura o tema escuro compartilhado pelos widgets ttk."""
+        """Configure the dark theme shared by ttk widgets."""
         style = ttk.Style()
         style.theme_use("clam")
         style.configure(
@@ -934,7 +934,7 @@ class heroicToSteamApp:
         )
 
     def _get_sgdb_options(self) -> Dict[str, bool]:
-        """Reúne as opções de arte SteamGridDB selecionadas na interface."""
+        """Collect the SteamGridDB artwork options selected in the interface."""
         return {
             "grid_portrait": bool(self.sgdb_portrait_var.get()),
             "grid_wide": bool(self.sgdb_wide_var.get()),
@@ -944,7 +944,7 @@ class heroicToSteamApp:
         }
 
     def _persist_all(self):
-        """Persiste filtros e preferências SteamGridDB em uma única operação."""
+        """Save filters and SteamGridDB preferences together."""
         enabled_map = {label: bool(var.get()) for label, var in self.pattern_vars.items()}
         for idx, var in enumerate(self.custom_pattern_vars):
             if idx < len(self.custom_patterns):
@@ -957,8 +957,8 @@ class heroicToSteamApp:
         save_config(enabled_map, self.custom_patterns, sgdb_cfg)
 
     def _build_ui(self):
-        """Constrói o cabeçalho, o log compartilhado e as abas principais."""
-        # 1. Cabeçalho
+        """Build the header, shared activity log, and main tabs."""
+        # 1. Header
         header = tk.Frame(self.root, bg=PALETTE["bg_main"], padx=14, pady=8)
         header.pack(side="top", fill="x")
 
@@ -983,7 +983,7 @@ class heroicToSteamApp:
 
         self.status_badge = tk.Label(
             header,
-            text="Verificando Steam...",
+            text="Checking Steam...",
             bg=PALETTE["green"],
             fg=PALETTE["on_green"],
             font=("Sans", 9, "bold"),
@@ -998,13 +998,13 @@ class heroicToSteamApp:
             command=self.open_help_about_modal,
         ).pack(side="right", padx=(0, 8))
 
-        # 2. Log compartilhado na parte inferior (empacotado ANTES do notebook expandível)
+        # 2. Shared activity log at the bottom (packed before the expandable notebook)
         log_frame = tk.Frame(self.root, bg=PALETTE["bg_main"], padx=14, pady=4)
         log_frame.pack(side="bottom", fill="x", padx=14, pady=(0, 8))
 
         tk.Label(
             log_frame,
-            text="Log de execução",
+            text="Activity log",
             bg=PALETTE["bg_main"],
             fg=PALETTE["text_muted"],
             font=("Sans", 9, "bold"),
@@ -1032,7 +1032,7 @@ class heroicToSteamApp:
         )
         self.log_box.pack(fill="x")
 
-        # 3. Abas principais (Sincronização / SteamGridDB / All Games)
+        # 3. Main tabs (Sync / SteamGridDB / All Games)
         notebook = ttk.Notebook(self.root, style="Dark.TNotebook")
         notebook.pack(side="top", fill="both", expand=True)
 
@@ -1040,7 +1040,7 @@ class heroicToSteamApp:
         tab_sgdb = tk.Frame(notebook, bg=PALETTE["bg_main"])
         tab_all_games = tk.Frame(notebook, bg=PALETTE["bg_main"])
 
-        notebook.add(tab_sync, text="Sincronização")
+        notebook.add(tab_sync, text="Sync")
         notebook.add(tab_sgdb, text="SteamGridDB")
         notebook.add(tab_all_games, text="All Games")
 
@@ -1049,8 +1049,8 @@ class heroicToSteamApp:
         self._build_all_games_tab(tab_all_games)
 
     def _build_sync_tab(self, parent: tk.Frame):
-        """Constrói filtros, seleção de jogos e ações da aba de sincronização."""
-        # Barra superior: Conta e BOTÕES principais
+        """Build filters, game selection, and actions for the Sync tab."""
+        # Top bar: account selection and primary actions
         top_bar = tk.Frame(
             parent,
             bg=PALETTE["bg_secondary"],
@@ -1063,7 +1063,7 @@ class heroicToSteamApp:
 
         tk.Label(
             top_bar,
-            text="Conta Steam:",
+            text="Steam account:",
             bg=PALETTE["bg_secondary"],
             fg=PALETTE["text_main"],
             font=("Sans", 9, "bold"),
@@ -1082,22 +1082,28 @@ class heroicToSteamApp:
         if user_ids:
             self.selected_user_var.set(user_ids[0])
         self.user_combo.bind("<<ComboboxSelected>>", lambda _e: self.scan_libraries())
-        ToolTip(self.user_combo, "Selecione o Steam User ID onde os atalhos, grid e backups serão gerenciados.")
+        ToolTip(
+            self.user_combo,
+            "Choose the Steam account whose shortcuts, artwork, and backups you want to manage.",
+        )
 
         make_button(
             top_bar,
-            "Ver jogos pendentes (--dry-run)",
+            "Preview pending games (--dry-run)",
             self.view_pending_dry_run,
             variant="purple",
-            tooltip="Simula a leitura sem alterar shortcuts.vdf, lista os pendentes no log e preenche a lista à direita para criar regras JUNK_PATTERNS.",
+            tooltip=(
+                "Scan Heroic without changing shortcuts.vdf. Lists pending games in the activity log "
+                "and lets you turn unwanted titles into JUNK_PATTERNS filters."
+            ),
         ).pack(side="left", padx=3)
 
         make_button(
             top_bar,
-            "Restaurar library",
+            "Restore Steam library",
             self.restore_library,
             variant="card",
-            tooltip="Restaura shortcuts.vdf a partir do backup (.bak) da conta Steam selecionada.",
+            tooltip="Restore the selected Steam account's shortcuts.vdf from its most recent backup.",
         ).pack(side="left", padx=3)
 
         self.summary_label = tk.Label(
@@ -1109,7 +1115,7 @@ class heroicToSteamApp:
         )
         self.summary_label.pack(side="right")
 
-        # Área de filtros (JUNK_PATTERNS + Opções & Filtros extras)
+        # Filters area (JUNK_PATTERNS and additional options)
         filters_box = tk.Frame(
             parent,
             bg=PALETTE["bg_secondary"],
@@ -1135,7 +1141,7 @@ class heroicToSteamApp:
 
         tk.Label(
             junk_header,
-            text="Filtros (JUNK_PATTERNS)",
+            text="Filters (JUNK_PATTERNS)",
             bg=PALETTE["bg_card"],
             fg=PALETTE["text_main"],
             font=("Sans", 10, "bold"),
@@ -1143,18 +1149,18 @@ class heroicToSteamApp:
 
         make_button(
             junk_header,
-            "Desmarcar",
+            "Uncheck all",
             lambda: self._set_all_junk_filters(False),
             variant="card",
-            tooltip="Desmarca todos os filtros de JUNK_PATTERNS.",
+            tooltip="Disable all built-in and custom JUNK_PATTERNS filters.",
         ).pack(side="right", padx=2)
 
         make_button(
             junk_header,
-            "Marcar todos",
+            "Check all",
             lambda: self._set_all_junk_filters(True),
             variant="card",
-            tooltip="Marca todos os filtros de JUNK_PATTERNS (incluindo Demo e regras customizadas).",
+            tooltip="Enable all built-in and custom JUNK_PATTERNS filters, including Demo.",
         ).pack(side="right", padx=2)
 
         patterns_grid = tk.Frame(left_card, bg=PALETTE["bg_card"])
@@ -1184,18 +1190,18 @@ class heroicToSteamApp:
 
         make_button(
             btn_filter_row,
-            "Salvar filtros",
+            "Save filters",
             self.on_save_filters,
             variant="purple",
-            tooltip="Salva o estado dos checkboxes de filtros e regras customizadas em heroic_to_steam_filters.json.",
+            tooltip="Save the current built-in filters, custom rules, and SteamGridDB preferences.",
         ).pack(side="left", padx=2)
 
         make_button(
             btn_filter_row,
-            "Resetar filtros",
+            "Reset filters",
             self.on_reset_filters,
             variant="card",
-            tooltip="Remove regras adicionadas de pendentes e restaura os filtros padrão (Demo desmarcado).",
+            tooltip="Remove custom rules and restore default filters. Demo will be unchecked by default.",
         ).pack(side="left", padx=4)
 
         right_card = tk.Frame(
@@ -1210,7 +1216,7 @@ class heroicToSteamApp:
 
         tk.Label(
             right_card,
-            text="Opções & Filtros extras",
+            text="Options & additional filters",
             bg=PALETTE["bg_card"],
             fg=PALETTE["text_main"],
             font=("Sans", 10, "bold"),
@@ -1218,53 +1224,53 @@ class heroicToSteamApp:
 
         make_checkbox(
             right_card,
-            text="Apenas jogos adicionados (--quiet-filter)",
+            text="Hide filtered items in log (--quiet-filter)",
             variable=self.quiet_filter_var,
             command=self.scan_libraries,
             bg=PALETTE["bg_card"],
             fg=PALETTE["text_main"],
             font_size=9,
-            tooltip="Oculta as linhas [FILTRADO] no log durante a leitura e simulação.",
+            tooltip="Hide [FILTERED] log entries while scanning or previewing. This does not change which games are filtered.",
         ).pack(anchor="w", pady=2)
 
         make_checkbox(
             right_card,
-            text="Permitir com Steam aberto (--allow-steam-running)",
+            text="Allow changes while Steam is running (--allow-steam-running)",
             variable=self.allow_steam_running_var,
             command=self.refresh_steam_status,
             bg=PALETTE["bg_card"],
             fg=PALETTE["text_main"],
             font_size=9,
-            tooltip="Permite executar mesmo com processos do Steam ativos (pode causar conflito ao gravar shortcuts.vdf).",
+            tooltip="Allow shortcuts.vdf changes while Steam is open. Steam may overwrite those changes when it exits.",
         ).pack(anchor="w", pady=2)
 
         make_checkbox(
             right_card,
-            text="Apenas jogos que ainda não estão no Steam",
+            text="Only show games not already in Steam",
             variable=self.only_not_in_steam_var,
             command=self.scan_libraries,
             bg=PALETTE["bg_card"],
             fg=PALETTE["text_main"],
             font_size=9,
-            tooltip="Exibe apenas títulos ainda não encontrados no shortcuts.vdf. Desmarque para ver também os já adicionados.",
+            tooltip="Show only Heroic games not found in this account's shortcuts.vdf. Uncheck to show already-synced games too.",
         ).pack(anchor="w", pady=2)
 
         make_checkbox(
             right_card,
-            text="Baixar artes do SteamGridDB ao sincronizar",
+            text="Download SteamGridDB artwork when syncing",
             variable=self.sgdb_auto_download_var,
             command=self._persist_all,
             bg=PALETTE["bg_card"],
             fg=PALETTE["green_hover"],
             font_size=9,
-            tooltip="Baixa automaticamente capa, banner, hero e logo do SteamGridDB usando a API Key configurada na aba SteamGridDB.",
+            tooltip="Automatically look up and download enabled artwork types for newly added games. Requires a SteamGridDB API key.",
         ).pack(anchor="w", pady=2)
 
         store_row = tk.Frame(right_card, bg=PALETTE["bg_card"])
         store_row.pack(anchor="w", pady=4)
         tk.Label(
             store_row,
-            text="Loja:",
+            text="Store:",
             bg=PALETTE["bg_card"],
             fg=PALETTE["text_main"],
             font=("Sans", 9, "bold"),
@@ -1273,16 +1279,16 @@ class heroicToSteamApp:
         store_combo = ttk.Combobox(
             store_row,
             textvariable=self.store_filter_var,
-            values=["Todas", "Epic", "GOG", "Amazon", "Heroic-Sideload"],
+            values=["All", "Epic", "GOG", "Amazon", "Heroic-Sideload"],
             state="readonly",
             style="Dark.TCombobox",
             width=16,
         )
         store_combo.pack(side="left", padx=4)
         store_combo.bind("<<ComboboxSelected>>", lambda _e: self.scan_libraries())
-        ToolTip(store_combo, "Filtra a lista de jogos por loja de origem no Heroic.")
+        ToolTip(store_combo, "Show games from one Heroic store, or choose All to show every store.")
 
-        # Barra de ação inferior empacotada ANTES da área central expansível
+        # Pack the bottom action bar before the expandable center area.
         action_bar = tk.Frame(parent, bg=PALETTE["bg_main"], padx=14, pady=4)
         action_bar.pack(side="bottom", fill="x", padx=14, pady=(2, 6))
 
@@ -1297,22 +1303,28 @@ class heroicToSteamApp:
 
         make_button(
             action_bar,
-            "Baixar artes dos selecionados",
+            "Download selected artwork",
             lambda: self.download_art_for_existing_steam_games(selected_only=True),
             variant="card",
-            tooltip="Baixa artes somente dos jogos selecionados que já estão no Steam. Desmarque 'Apenas jogos que ainda não estão no Steam' para exibi-los.",
+            tooltip=(
+                "Download artwork only for selected games already in Steam. Uncheck "
+                "'Only show games not already in Steam' to display them."
+            ),
         ).pack(side="right", padx=(0, 8))
 
         self.sync_btn = make_button(
             action_bar,
-            "Adicionar selecionados ao Steam",
+            "Add selected games to Steam",
             self.sync_selected,
             variant="green",
-            tooltip="Cria backup do shortcuts.vdf, grava os jogos selecionados e baixa artes do SteamGridDB (se habilitado).",
+            tooltip=(
+                "Add selected pending games to shortcuts.vdf after creating a backup. "
+                "Downloads their artwork too if automatic artwork is enabled."
+            ),
         )
         self.sync_btn.pack(side="right")
 
-        # Área central: Jogos da biblioteca (esq) + Pendentes -> JUNK_PATTERNS (dir)
+        # Center area: Heroic library (left) + pending titles for JUNK_PATTERNS (right)
         middle_panes = tk.Frame(parent, bg=PALETTE["bg_main"], padx=14, pady=4)
         middle_panes.pack(side="top", fill="both", expand=True)
 
@@ -1330,7 +1342,7 @@ class heroicToSteamApp:
         g_head.pack(fill="x", pady=2)
         tk.Label(
             g_head,
-            text="Jogos da biblioteca",
+            text="Heroic library",
             bg=PALETTE["bg_card"],
             fg=PALETTE["text_main"],
             font=("Sans", 10, "bold"),
@@ -1338,18 +1350,18 @@ class heroicToSteamApp:
 
         make_button(
             g_head,
-            "Desmarcar",
+            "Uncheck all",
             lambda: self._set_all_games(False),
             variant="card",
-            tooltip="Desmarca todos os jogos exibidos na lista.",
+            tooltip="Clear the selection for every game currently shown.",
         ).pack(side="right", padx=2)
 
         make_button(
             g_head,
-            "Marcar todos",
+            "Check all",
             lambda: self._set_all_games(True),
             variant="card",
-            tooltip="Marca todos os jogos exibidos na lista.",
+            tooltip="Select every game currently shown, including games already in Steam.",
         ).pack(side="right", padx=2)
 
         g_canvas_wrap = tk.Frame(
@@ -1387,7 +1399,7 @@ class heroicToSteamApp:
         j_head.pack(fill="x", pady=2)
         tk.Label(
             j_head,
-            text="Pendentes → JUNK_PATTERNS",
+            text="Pending games → JUNK_PATTERNS",
             bg=PALETTE["bg_card"],
             fg=PALETTE["text_main"],
             font=("Sans", 10, "bold"),
@@ -1395,15 +1407,15 @@ class heroicToSteamApp:
 
         make_button(
             j_head,
-            "Adicionar ao filtro",
+            "Add to filters",
             self.add_selected_pending_to_junk,
             variant="purple",
-            tooltip="Converte os itens marcados abaixo em regras de filtro JUNK_PATTERNS e salva automaticamente.",
+            tooltip="Turn the checked pending titles below into custom JUNK_PATTERNS filters and save them.",
         ).pack(side="right")
 
         tk.Label(
             junk_panel,
-            text="Clique em 'Ver jogos pendentes (--dry-run)' e marque os itens para virar filtro:",
+            text="Click 'Preview pending games (--dry-run)', then check titles to add as filters:",
             bg=PALETTE["bg_card"],
             fg=PALETTE["text_muted"],
             font=("Sans", 8),
@@ -1431,7 +1443,7 @@ class heroicToSteamApp:
         j_scroll.pack(side="right", fill="y")
 
     def _configure_initial_window_size(self):
-        """Define tamanho mínimo e inicial da janela conforme a área de trabalho disponível."""
+        """Set the initial and minimum window size based on available screen space."""
         self.root.update_idletasks()
         screen_w = self.root.winfo_screenwidth()
         screen_h = self.root.winfo_screenheight()
@@ -1446,7 +1458,7 @@ class heroicToSteamApp:
         self.root.geometry(f"{win_w}x{win_h}")
 
     def _build_sgdb_tab(self, parent: tk.Frame):
-        """Constrói a configuração e o teste da integração SteamGridDB."""
+        """Build the SteamGridDB settings and connection test."""
         container = tk.Frame(parent, bg=PALETTE["bg_main"], padx=14, pady=12)
         container.pack(fill="both", expand=True)
 
@@ -1462,7 +1474,7 @@ class heroicToSteamApp:
 
         tk.Label(
             api_card,
-            text="Configuração da API do SteamGridDB",
+            text="SteamGridDB API settings",
             bg=PALETTE["bg_card"],
             fg=PALETTE["text_main"],
             font=("Sans", 11, "bold"),
@@ -1470,7 +1482,7 @@ class heroicToSteamApp:
 
         tk.Label(
             api_card,
-            text=f"Gere sua chave em {SGDB_API_KEY_URL} (API v2: {SGDB_BASE_URL}) e cole abaixo:",
+            text=f"Create an API key at {SGDB_API_KEY_URL} (API v2: {SGDB_BASE_URL}), then paste it below:",
             bg=PALETTE["bg_card"],
             fg=PALETTE["text_muted"],
             font=("Sans", 9),
@@ -1478,7 +1490,7 @@ class heroicToSteamApp:
 
         link_lbl = tk.Label(
             api_card,
-            text=f"Abrir {SGDB_API_KEY_URL}",
+            text=f"Open {SGDB_API_KEY_URL}",
             bg=PALETTE["bg_card"],
             fg=PALETTE["purple_hover"],
             font=("Sans", 9, "underline", "bold"),
@@ -1486,7 +1498,7 @@ class heroicToSteamApp:
         )
         link_lbl.pack(anchor="w", pady=2)
         link_lbl.bind("<Button-1>", lambda _e: webbrowser.open(SGDB_API_KEY_URL))
-        ToolTip(link_lbl, f"Abre {SGDB_API_KEY_URL} no navegador padrão.")
+        ToolTip(link_lbl, "Open the SteamGridDB API key page in your default browser.")
 
         key_row = tk.Frame(api_card, bg=PALETTE["bg_card"])
         key_row.pack(fill="x", pady=6)
@@ -1507,18 +1519,18 @@ class heroicToSteamApp:
 
         make_button(
             key_row,
-            "Salvar API Key",
+            "Save API key",
             self.on_save_sgdb_settings,
             variant="purple",
-            tooltip="Salva a API Key e preferências de artes em heroic_to_steam_filters.json.",
+            tooltip="Save the API key and artwork preferences locally.",
         ).pack(side="left", padx=4)
 
         make_button(
             key_row,
-            "Testar conexão",
+            "Test connection",
             self.on_test_sgdb_key,
             variant="card",
-            tooltip="Valida a API Key consultando a API pública do SteamGridDB.",
+            tooltip="Check that the API key can connect to SteamGridDB.",
         ).pack(side="left", padx=2)
 
         arts_card = tk.Frame(
@@ -1533,7 +1545,7 @@ class heroicToSteamApp:
 
         tk.Label(
             arts_card,
-            text="Artes salvas em config/grid/ do Steam",
+            text="Artwork is saved in Steam's config/grid/ folder",
             bg=PALETTE["bg_card"],
             fg=PALETTE["text_main"],
             font=("Sans", 11, "bold"),
@@ -1541,68 +1553,68 @@ class heroicToSteamApp:
 
         make_checkbox(
             arts_card,
-            text="Baixar artes automaticamente ao adicionar jogos na aba Sincronização",
+            text="Automatically download artwork when adding games from the Sync tab",
             variable=self.sgdb_auto_download_var,
             command=self._persist_all,
             bg=PALETTE["bg_card"],
             fg=PALETTE["text_main"],
             font_size=9,
-            tooltip="Quando ativo, cada jogo novo adicionado ao shortcuts.vdf também terá suas artes baixadas.",
+            tooltip="When enabled, look up and download enabled artwork types for each newly added game.",
         ).pack(anchor="w", pady=4)
 
         make_checkbox(
             arts_card,
-            text="Capa vertical (Grid Portrait 600x900 → <appid>p)",
+            text="Vertical cover (Grid Portrait 600x900 → <appid>p)",
             variable=self.sgdb_portrait_var,
             command=self._persist_all,
             bg=PALETTE["bg_card"],
             fg=PALETTE["text_main"],
             font_size=9,
-            tooltip="Imagem vertical exibida na grade principal da biblioteca do Steam.",
+            tooltip="The vertical cover shown in the main Steam library grid.",
         ).pack(anchor="w", pady=2)
 
         make_checkbox(
             arts_card,
-            text="Banner horizontal (Wide Grid 920x430 / 460x215 → <appid>)",
+            text="Horizontal cover (Wide Grid 920x430 / 460x215 → <appid>)",
             variable=self.sgdb_wide_var,
             command=self._persist_all,
             bg=PALETTE["bg_card"],
             fg=PALETTE["text_main"],
             font_size=9,
-            tooltip="Imagem horizontal exibida em listas recentes e destaques.",
+            tooltip="The horizontal cover used in recent-game lists and featured sections.",
         ).pack(anchor="w", pady=2)
 
         make_checkbox(
             arts_card,
-            text="Fundo do jogo (Hero → <appid>_hero)",
+            text="Game header background (Hero → <appid>_hero)",
             variable=self.sgdb_hero_var,
             command=self._persist_all,
             bg=PALETTE["bg_card"],
             fg=PALETTE["text_main"],
             font_size=9,
-            tooltip="Imagem de fundo exibida no topo da página do jogo no Steam.",
+            tooltip="The background image shown at the top of a game's Steam page.",
         ).pack(anchor="w", pady=2)
 
         make_checkbox(
             arts_card,
-            text="Logo transparente (Logo → <appid>_logo)",
+            text="Transparent logo (Logo → <appid>_logo)",
             variable=self.sgdb_logo_var,
             command=self._persist_all,
             bg=PALETTE["bg_card"],
             fg=PALETTE["text_main"],
             font_size=9,
-            tooltip="Logotipo do jogo sobreposto ao banner/hero no Steam.",
+            tooltip="The transparent game logo layered over the Steam header artwork.",
         ).pack(anchor="w", pady=2)
 
         make_checkbox(
             arts_card,
-            text="Ícone do jogo (Icon → <appid>_icon)",
+            text="Game icon (Icon → <appid>_icon)",
             variable=self.sgdb_icon_var,
             command=self._persist_all,
             bg=PALETTE["bg_card"],
             fg=PALETTE["text_main"],
             font_size=9,
-            tooltip="Ícone exibido na lista lateral da biblioteca e atalhos do Steam.",
+            tooltip="The icon shown in the Steam library sidebar and for shortcuts.",
         ).pack(anchor="w", pady=2)
 
         batch_row = tk.Frame(arts_card, bg=PALETTE["bg_card"])
@@ -1610,24 +1622,28 @@ class heroicToSteamApp:
 
         make_button(
             batch_row,
-            "Baixar artes para jogos já no Steam",
+            "Download artwork for all games already in Steam",
             self.download_art_for_existing_steam_games,
             variant="green",
-            tooltip="Busca e baixa artes do SteamGridDB para os jogos já presentes no shortcuts.vdf da conta selecionada.",
+            tooltip= (
+                "\u26A0 ATTENTION \u26A0\n"
+                "Batch download artwork for every matching Heroic game already in the selected account's shortcuts.vdf.\n"
+                "This can take a while. Existing artwork files are kept and are not overwritten."
+            ),
         ).pack(side="left")
 
     def _build_all_games_tab(self, parent: tk.Frame):
-        """Constrói a busca, os filtros e a tabela unificada de jogos Steam."""
+        """Build the search, filters, and unified Steam games table."""
         self._all_games_cache: List[Tuple[str, str, str, str]] = []
         self.all_games_search_var = tk.StringVar(value="")
-        self.all_games_store_var = tk.StringVar(value="Todas")
+        self.all_games_store_var = tk.StringVar(value="All")
         self.all_games_show_tools_var = tk.BooleanVar(value=False)
 
         tk.Label(
             parent,
             text=(
-                "Note: Steam Web API (GetOwnedGames) may return fewer titles than the Steam client "
-                "(unplayed F2P games, private titles, Family Sharing, demos/tools)."
+                "Steam Web API results may differ from the Steam client. Private games, unplayed free-to-play titles, "
+                "Family Sharing games, demos, and tools may be missing."
             ),
             bg=PALETTE["bg_main"],
             fg=PALETTE["text_muted"],
@@ -1648,7 +1664,7 @@ class heroicToSteamApp:
 
         tk.Label(
             filter_bar,
-            text="Buscar:",
+            text="Search:",
             bg=PALETTE["bg_secondary"],
             fg=PALETTE["text_main"],
             font=("Sans", 9, "bold"),
@@ -1672,7 +1688,7 @@ class heroicToSteamApp:
 
         tk.Label(
             filter_bar,
-            text="Loja:",
+            text="Store:",
             bg=PALETTE["bg_secondary"],
             fg=PALETTE["text_main"],
             font=("Sans", 9, "bold"),
@@ -1681,7 +1697,7 @@ class heroicToSteamApp:
         self.all_games_store_combo = ttk.Combobox(
             filter_bar,
             textvariable=self.all_games_store_var,
-            values=["Todas"],
+            values=["All"],
             state="readonly",
             width=18,
         )
@@ -1690,27 +1706,26 @@ class heroicToSteamApp:
 
         make_checkbox(
             filter_bar,
-            text="Exibir Proton / Runtimes",
+            text="Show Proton and runtime tools",
             variable=self.all_games_show_tools_var,
             command=self._apply_all_games_filter,
             bg=PALETTE["bg_secondary"],
             fg=PALETTE["text_main"],
             font_size=9,
-            tooltip="Exibe ou oculta entradas de Proton, Steam Linux Runtime e ferramentas auxiliares.",
+            tooltip="Include or hide Proton versions, Steam Linux Runtime entries, and other support tools.",
         ).pack(side="left", padx=(10, 4))
 
         api_tooltip = (
-            "\u26A0\n"
-            "Consulta a Steam Web API para listar jogos da conta não instalados localmente "
-            "e salva em cache local.\n"
-            "• Evite clicar várias vezes em sequência para não atingir limites de requisição.\n"
-            "• Perfis Steam ou detalhes de jogos privados podem não retornar a lista completa.\n"
-            "• Requer STEAM_WEB_API_KEY no ambiente ou em ~/.config/heroic-to-steam/api_config.json."
+            "\u26A0 ATTENTION \u26A0\n"
+            "Fetch games owned by this Steam account that are not installed locally and cache the results.\n"
+            "• Avoid repeated requests; Steam may rate-limit the API.\n"
+            "• Private profiles or game details, unplayed free-to-play titles, Family Sharing games, demos, and tools may be omitted.\n"
+            "• Requires a Steam Web API key. Void V prompts to save one locally if it is not configured."
         )
 
         make_button(
             filter_bar,
-            "Buscar não instalados (API)",
+            "Search Steam not installed",
             self.fetch_uninstalled_steam_games_api,
             variant="ghost",
             tooltip=api_tooltip,
@@ -1718,10 +1733,10 @@ class heroicToSteamApp:
 
         make_button(
             filter_bar,
-            "Atualizar lista",
+            "Refresh list",
             self.refresh_all_games_tab,
             variant="purple",
-            tooltip="Recarrega os jogos atuais da conta Steam selecionada.",
+            tooltip="Reload shortcuts, installed games, and cached account games for the selected Steam account.",
         ).pack(side="right", padx=2)
 
         self.all_games_count_lbl = tk.Label(
@@ -1745,10 +1760,10 @@ class heroicToSteamApp:
 
         cols = ("game", "store", "appid", "detail")
         self.all_games_tree = ttk.Treeview(table_card, columns=cols, show="headings", selectmode="none")
-        self.all_games_tree.heading("game", text="Jogo")
-        self.all_games_tree.heading("store", text="Loja / Origem")
+        self.all_games_tree.heading("game", text="Game")
+        self.all_games_tree.heading("store", text="Store / Source")
         self.all_games_tree.heading("appid", text="AppID")
-        self.all_games_tree.heading("detail", text="Origem / Caminho")
+        self.all_games_tree.heading("detail", text="Location / Details")
 
         self.all_games_tree.column("game", width=300, anchor="w")
         self.all_games_tree.column("store", width=150, anchor="w")
@@ -1763,10 +1778,10 @@ class heroicToSteamApp:
         self.refresh_all_games_tab()
 
     def _prompt_steam_api_key_modal(self) -> str:
-        """Abre modal para configurar a Steam Web API Key sem expô-la na tela principal."""
+        """Open a modal to configure the Steam Web API key without exposing it in the main window."""
         result_holder = {"key": ""}
         win = tk.Toplevel(self.root)
-        win.title("Configuração da Steam Web API")
+        win.title("Steam Web API settings")
         win.configure(bg=PALETTE["bg_secondary"])
         win.resizable(False, False)
         win.transient(self.root)
@@ -1783,7 +1798,7 @@ class heroicToSteamApp:
 
         tk.Label(
             card,
-            text="Configuração da Steam Web API",
+            text="Steam Web API settings",
             bg=PALETTE["bg_secondary"],
             fg=PALETTE["text_main"],
             font=("Sans", 11, "bold"),
@@ -1793,9 +1808,9 @@ class heroicToSteamApp:
         tk.Label(
             card,
             text=(
-                "Gere sua chave em https://steamcommunity.com/dev/apikey e cole abaixo.\n"
-                "Ela será salva apenas localmente em ~/.config/heroic-to-steam/api_config.json "
-                "(permissão 0600) e não ficará exposta na interface principal."
+                "Create a key at https://steamcommunity.com/dev/apikey and paste it below.\n"
+                "It will be stored locally in ~/.config/heroic-to-steam/api_config.json "
+                "with restricted permissions (0600), and will not be shown in the main window."
             ),
             bg=PALETTE["bg_secondary"],
             fg=PALETTE["text_muted"],
@@ -1806,7 +1821,7 @@ class heroicToSteamApp:
 
         link_lbl = tk.Label(
             card,
-            text="Abrir https://steamcommunity.com/dev/apikey",
+            text="Open https://steamcommunity.com/dev/apikey",
             bg=PALETTE["bg_secondary"],
             fg=PALETTE["purple"],
             font=("Sans", 9, "bold", "underline"),
@@ -1841,12 +1856,12 @@ class heroicToSteamApp:
         entry.focus_set()
 
         def _save_and_close():
-            """Valida, salva com permissão restrita e fecha o modal da chave Steam."""
+            """Validate and save the key with restricted permissions, then close the modal."""
             typed = key_var.get().strip()
             if not typed:
                 messagebox.showwarning(
-                    "Chave vazia",
-                    "Cole a sua Steam Web API Key antes de salvar.",
+                    "API key required",
+                    "Paste your Steam Web API key before saving.",
                     parent=win,
                 )
                 return
@@ -1863,28 +1878,28 @@ class heroicToSteamApp:
                     os.chmod(cfg_path, stat.S_IRUSR | stat.S_IWUSR)
                 except OSError:
                     pass
-                self.log("[API Steam] Chave salva localmente com permissão restrita (0600).")
+                self.log("[Steam API] API key saved locally with restricted permissions (0600).")
                 result_holder["key"] = typed
                 win.destroy()
             except Exception as exc:
                 safe_err = self._sanitize_api_log(str(exc))
-                self.log(f"[API Steam] Falha ao salvar api_config.json: {safe_err}")
+                self.log(f"[Steam API] Could not save api_config.json: {safe_err}")
                 messagebox.showerror(
-                    "Erro ao salvar",
-                    "Não foi possível criar ~/.config/heroic-to-steam/api_config.json.",
+                    "Could not save API key",
+                    "Could not create ~/.config/heroic-to-steam/api_config.json.",
                     parent=win,
                 )
 
         make_button(
             row,
-            "Salvar API Key",
+            "Save API key",
             _save_and_close,
             variant="purple",
         ).pack(side="left")
 
         tk.Label(
             card,
-            text="Lembrete: perfis ou 'Detalhes do jogo' privados na Steam podem não retornar a biblioteca completa.",
+            text="Private Steam profiles or private game details may prevent the full library from being returned.",
             bg=PALETTE["bg_secondary"],
             fg=PALETTE["text_muted"],
             font=("Sans", 8),
@@ -1899,15 +1914,15 @@ class heroicToSteamApp:
         return result_holder["key"]
 
     def fetch_uninstalled_steam_games_api(self):
-        """Consulta a biblioteca Steam da conta, atualiza o cache e recarrega a tabela."""
+        """Fetch the account's Steam library, update the cache, and reload the table."""
         user_dir = self._get_current_user_dir()
         if not user_dir:
-            messagebox.showwarning("Conta Steam", "Selecione uma conta Steam antes de consultar a API.")
+            messagebox.showwarning("Steam account required", "Select a Steam account before querying the API.")
             return
 
         steamid64 = self._steamid32_to_steamid64(user_dir.name)
         if not steamid64:
-            messagebox.showerror("SteamID inválido", f"Não foi possível converter o ID da conta: {user_dir.name}")
+            messagebox.showerror("Invalid Steam ID", f"Could not convert account ID: {user_dir.name}")
             return
 
         api_key = self._get_steam_api_key()
@@ -1920,44 +1935,43 @@ class heroicToSteamApp:
             games = self._fetch_steam_owned_games_api(api_key, steamid64)
             if not games:
                 self.log(
-                    f"[API Steam] Nenhum jogo retornado para {steamid64} "
-                    "(verifique se o perfil e os detalhes de jogos estão públicos na Steam)."
+                    f"[Steam API] No games were returned for {steamid64} "
+                    "(check that the Steam profile and game details are public)."
                 )
                 messagebox.showwarning(
-                    "Nenhum jogo retornado",
-                    "A API não retornou jogos para esta conta.\n\n"
-                    "Isso acontece com frequência quando o perfil ou os 'Detalhes do jogo' "
-                    "estão configurados como privados na Steam.",
+                    "No games returned",
+                    "The API returned no games for this account.\n\n"
+                    "This can happen when the Steam profile or game details are set to private.",
                 )
                 return
 
             updated_at = self._save_owned_games_cache(steamid64, games)
-            self.log(f"[API Steam] Cache atualizado ({len(games)} jogo(s) da conta) em {updated_at}.")
+            self.log(f"[Steam API] Cache updated with {len(games)} account game(s) at {updated_at}.")
             self.refresh_all_games_tab()
             messagebox.showinfo(
-                "Cache atualizado",
-                f"Cache salvo com {len(games)} jogo(s) da conta.\n"
-                "Os jogos não instalados localmente agora aparecem como 'Steam / Não instalado'.",
+                "Cache updated",
+                f"Cached {len(games)} game(s) for this account.\n"
+                "Games not installed locally will now appear as 'Steam / Not installed'.",
             )
         except urllib.error.HTTPError as exc:
             safe_err = self._sanitize_api_log(str(exc))
-            self.log(f"[API Steam] Erro HTTP ao consultar biblioteca: {safe_err}")
+            self.log(f"[Steam API] HTTP error while querying the library: {safe_err}")
             messagebox.showerror(
-                "Erro na API da Steam",
-                f"Falha HTTP ao consultar a Steam Web API ({exc.code}).\n"
-                "Evite repetir requisições em sequência e verifique sua chave ou privacidade do perfil.",
+                "Steam API error",
+                f"HTTP error while querying the Steam Web API ({exc.code}).\n"
+                "Avoid repeated requests and check your API key and profile privacy settings.",
             )
         except Exception as exc:
             safe_err = self._sanitize_api_log(str(exc))
-            self.log(f"[API Steam] Falha na consulta: {safe_err}")
+            self.log(f"[Steam API] Request failed: {safe_err}")
             messagebox.showerror(
-                "Falha ao consultar API",
-                "Não foi possível atualizar a lista de jogos não instalados agora.\n"
-                "O cache anterior e os jogos locais continuam disponíveis.",
+                "API request failed",
+                "Could not refresh uninstalled games right now.\n"
+                "The previous cache and local games are still available.",
             )
 
     def refresh_all_games_tab(self):
-        """Atualiza os dados da aba All Games e suas opções de loja."""
+        """Refresh the All Games tab data and store options."""
         if not hasattr(self, "all_games_tree"):
             return
         user_dir = self._get_current_user_dir()
@@ -1969,15 +1983,15 @@ class heroicToSteamApp:
         self._all_games_cache = self._collect_all_steam_games(user_dir)
         stores = sorted({row[1] for row in self._all_games_cache if row[1]})
         current_store = self.all_games_store_var.get()
-        values = ["Todas"] + stores
+        values = ["All"] + stores
         self.all_games_store_combo["values"] = values
         if current_store not in values:
-            self.all_games_store_var.set("Todas")
+            self.all_games_store_var.set("All")
 
         self._apply_all_games_filter()
 
     def _apply_all_games_filter(self):
-        """Filtra a tabela por texto, loja e tipo de entrada auxiliar."""
+        """Filter the table by text, store, and auxiliary-entry type."""
         if not hasattr(self, "all_games_tree"):
             return
         for item in self.all_games_tree.get_children():
@@ -1990,7 +2004,7 @@ class heroicToSteamApp:
         filtered = [
             row for row in self._all_games_cache
             if (show_tools or not self._is_proton_or_runtime(row[0], row[1], row[3]))
-            and (store_filter == "Todas" or row[1] == store_filter)
+            and (store_filter == "All" or row[1] == store_filter)
             and (not query or query in f"{row[0]} {row[1]} {row[2]} {row[3]}".lower())
         ]
 
@@ -1998,12 +2012,12 @@ class heroicToSteamApp:
             self.all_games_tree.insert("", "end", values=row)
 
         self.all_games_count_lbl.config(
-            text=f"{len(filtered)} de {len(self._all_games_cache)} jogo(s)"
+            text=f"{len(filtered)} of {len(self._all_games_cache)} games"
         )    
 
     @staticmethod
     def _detect_store_from_shortcut(entry: dict) -> str:
-        """Infere a loja de origem a partir das tags e opções de um atalho."""
+        """Infer the source store from a shortcut's tags and launch options."""
         name = str(entry.get("AppName", entry.get("appname", ""))).strip()
         launch = str(entry.get("LaunchOptions", "") or entry.get("Exe", "")).strip()
         tags_dict = entry.get("tags", {})
@@ -2021,11 +2035,11 @@ class heroicToSteamApp:
 
         if tags:
             return ", ".join(tags)
-        return "Steam / Não-Steam"
+        return "Steam / Non-Steam"
 
     @staticmethod
     def _is_proton_or_runtime(name: str, store: str = "", detail: str = "") -> bool:
-        """Identifica Proton, runtimes e ferramentas auxiliares por nome e origem."""
+        """Identify Proton, runtimes, and support tools by name and source."""
         text = f"{name} {store} {detail}".lower()
         patterns = (
             "proton ",
@@ -2046,15 +2060,15 @@ class heroicToSteamApp:
 
     @staticmethod
     def _sanitize_api_log(text: str) -> str:
-        """Remove possíveis segredos de URLs e mensagens antes de gravar logs."""
+        """Remove possible secrets from URLs and messages before logging them."""
         if not text:
             return ""
-        # Remove chave da API caso apareça em URLs ou mensagens de exceção
+        # Redact the API key if it appears in a URL or exception message.
         cleaned = re.sub(r"(?i)([?&](?:key|api_key)=)[^&\s]+", r"\1[REDACTED]", str(text))
         return cleaned.strip()
 
     def _get_steam_api_key(self) -> str:
-        """Obtém a chave Steam Web API do ambiente ou do arquivo de configuração local."""
+        """Get the Steam Web API key from the environment or local settings file."""
         env_key = os.environ.get("STEAM_WEB_API_KEY", "").strip()
         if env_key:
             return env_key
@@ -2066,12 +2080,12 @@ class heroicToSteamApp:
                 key = str(data.get("steam_web_api_key", "")).strip()
                 return key
             except Exception as exc:
-                self.log(f"[API Steam] Aviso ao ler configuração local: {self._sanitize_api_log(str(exc))}")
+                self.log(f"[Steam API] Warning while reading local settings: {self._sanitize_api_log(str(exc))}")
         return ""
 
     @staticmethod
     def _steamid32_to_steamid64(account_id: str) -> str:
-        """Converte um Steam User ID 32-bit em SteamID64 para a API da Steam."""
+        """Convert a 32-bit Steam user ID to the SteamID64 format used by the Steam API."""
         clean = str(account_id).strip()
         if not clean.isdigit():
             return ""
@@ -2081,14 +2095,14 @@ class heroicToSteamApp:
         return str(val + 76561197960265728)
 
     def _get_owned_cache_path(self) -> Path:
-        """Retorna o caminho do cache local de jogos possuídos pela conta atual."""
+        """Return the local cache path for games owned by the current account."""
         base_dir = Path(__file__).resolve().parent if "__file__" in globals() else Path.cwd()
         cache_dir = base_dir / "cache"
         cache_dir.mkdir(parents=True, exist_ok=True)
         return cache_dir / "steam_owned_cache.json"
 
     def _load_owned_games_cache(self, steamid64: str) -> Tuple[List[dict], str]:
-        """Carrega jogos do cache local e informa a data da última atualização."""
+        """Load games from the local cache and return the last update time."""
         cache_path = self._get_owned_cache_path()
         if not cache_path.is_file() or not steamid64:
             return [], ""
@@ -2101,11 +2115,11 @@ class heroicToSteamApp:
             if isinstance(games, list):
                 return games, updated_at
         except Exception as exc:
-            self.log(f"[API Steam] Aviso ao ler cache local: {self._sanitize_api_log(str(exc))}")
+            self.log(f"[Steam API] Warning while reading the local cache: {self._sanitize_api_log(str(exc))}")
         return [], ""
 
     def _save_owned_games_cache(self, steamid64: str, games: List[dict]) -> str:
-        """Salva uma resposta normalizada da Steam API no cache local."""
+        """Save a normalized Steam API response to the local cache."""
         cache_path = self._get_owned_cache_path()
         updated_at = datetime.now(timezone.utc).astimezone().strftime("%Y-%m-%d %H:%M")
         payload = {
@@ -2122,7 +2136,7 @@ class heroicToSteamApp:
         return updated_at
 
     def open_help_about_modal(self) -> None:
-        """Abre o diálogo de ajuda e informações sobre a aplicação."""
+        """Open the help and about dialog."""
         win = tk.Toplevel(self.root)
         win.title("Void V — Help & About")
         win.geometry("650x510")
@@ -2150,10 +2164,12 @@ class heroicToSteamApp:
 
         help_text = (
             "Quick Workflow:\n"
-            "1. Select your Steam User ID and run a Dry-Run preview first.\n"
+            "1. Select your Steam account and preview pending games before syncing.\n"
             "2. Adjust JUNK_PATTERNS filters and store options as needed.\n"
-            "3. Close Steam before syncing; Void V creates a .bak backup of shortcuts.vdf.\n"
-            "4. Use Restore if you ever need to revert shortcuts.vdf from the .bak backup.\n\n"
+            "3. Add selected pending games; Void V backs up shortcuts.vdf before changing it.\n"
+            "4. To download artwork for existing games, show already-synced titles, select them, "
+            "and click 'Download selected artwork'.\n"
+            "5. Close Steam before changing shortcuts.vdf. Use Restore to recover from a backup if needed.\n\n"
             "Full Guide & Terminal Commands:\n"
             "• See USAGE.md in the project root for full setup, .desktop installation, and CLI flags.\n"
             "• Run in terminal: python3 void-v.py --help\n"
@@ -2197,7 +2213,7 @@ class heroicToSteamApp:
         ).pack(anchor="e", padx=16, pady=(0, 14))
 
     def refresh_environment_paths(self) -> None:
-        """Redescobre diretórios do Heroic e Steam e atualiza o estado da ação de sincronização."""
+        """Rediscover Heroic and Steam directories and update the sync action state."""
         heroic_dirs = discover_heroic_dirs()
         steam_dirs = discover_steam_dirs()
 
@@ -2206,7 +2222,7 @@ class heroicToSteamApp:
         if not steam_dirs:
             self._log("[INFO] Steam directory not found (native ~/.local/share/Steam or Flatpak).")
 
-        # Escolhe o primeiro disponível ou permite alternar se houver mais de um
+        # Use the first available directory, or allow switching when multiple are found.
         self.heroic_dir = heroic_dirs[0] if heroic_dirs else None
         self.steam_dir = steam_dirs[0] if steam_dirs else None
 
@@ -2215,7 +2231,7 @@ class heroicToSteamApp:
             self.sync_btn.configure(state="normal" if has_both else "disabled")        
 
     def _fetch_steam_owned_games_api(self, api_key: str, steamid64: str) -> List[dict]:
-        """Consulta GetOwnedGames e normaliza AppID e nome dos títulos."""
+        """Query GetOwnedGames and normalize each title's AppID and name."""
         params = urllib.parse.urlencode({
             "key": api_key,
             "steamid": steamid64,
@@ -2247,12 +2263,12 @@ class heroicToSteamApp:
         return normalized
 
     def _collect_all_steam_games(self, user_dir: Path) -> List[Tuple[str, str, str, str]]:
-        """Retorna tuplas (jogo, loja_origem, appid, detalhe)."""
+        """Return tuples of (game, source_store, appid, details)."""
         rows: List[Tuple[str, str, str, str]] = []
         seen_keys = set()
         installed_appids = set()
 
-        # 1. Atalhos registrados no shortcuts.vdf (inclui jogos sincronizados do Heroic)
+        # 1. Shortcuts registered in shortcuts.vdf, including games synced from Heroic.
         shortcuts_path = user_dir / "config" / "shortcuts.vdf"
         if shortcuts_path.exists():
             try:
@@ -2269,15 +2285,15 @@ class heroicToSteamApp:
                         raw_appid = entry.get("appid", "")
                         appid_str = str(int(raw_appid) & 0xFFFFFFFF) if isinstance(raw_appid, int) else str(raw_appid)
                         store = self._detect_store_from_shortcut(entry)
-                        detail = str(entry.get("LaunchOptions", "") or entry.get("Exe", "") or "Atalho Steam").strip()
+                        detail = str(entry.get("LaunchOptions", "") or entry.get("Exe", "") or "Steam shortcut").strip()
                         key = ("shortcut", appid_str, title.lower())
                         if key not in seen_keys:
                             seen_keys.add(key)
                             rows.append((title, store, appid_str, detail))
             except Exception as e:
-                self.log(f"[All Games] Aviso ao ler shortcuts.vdf: {e}")
+                self.log(f"[All Games] Warning while reading shortcuts.vdf: {e}")
 
-        # 2. Jogos nativos instalados nas pastas steamapps (appmanifest_*.acf)
+        # 2. Native games installed in steamapps directories (appmanifest_*.acf).
         steam_root = user_dir.parent.parent
         steamapps_dirs = [steam_root / "steamapps"]
         lib_vdf = steam_root / "steamapps" / "libraryfolders.vdf"
@@ -2315,7 +2331,7 @@ class heroicToSteamApp:
                 except Exception:
                     continue
 
-        # 3. Jogos Steam da conta presentes no cache JSON que não estão instalados localmente
+        # 3. Account games in the JSON cache that are not installed locally.
         steamid64 = self._steamid32_to_steamid64(user_dir.name)
         cached_games, updated_at = self._load_owned_games_cache(steamid64)
         cache_note = f"Cache API ({updated_at})" if updated_at else "Cache API"
@@ -2327,19 +2343,19 @@ class heroicToSteamApp:
             key = ("uninstalled_steam", appid_str, title.lower())
             if key not in seen_keys:
                 seen_keys.add(key)
-                rows.append((title, "Steam / Não instalado", appid_str, cache_note))
+                rows.append((title, "Steam / Not installed", appid_str, cache_note))
 
         rows.sort(key=lambda r: r[0].lower())
         return rows
 
     def on_save_sgdb_settings(self):
-        """Salva chave e opções de artes do SteamGridDB."""
+        """Save the SteamGridDB API key and artwork options."""
         self._persist_all()
-        self.log("[SteamGridDB] Configurações e API Key salvas.")
-        messagebox.showinfo("Salvo", "Configurações do SteamGridDB salvas com sucesso.")
+        self.log("[SteamGridDB] Settings and API key saved.")
+        messagebox.showinfo("Settings saved", "SteamGridDB settings were saved successfully.")
 
     def on_test_sgdb_key(self):
-        """Testa a chave SteamGridDB configurada e informa o resultado ao usuário."""
+        """Test the configured SteamGridDB key and show the result."""
         ok, msg = test_sgdb_api_key(self.sgdb_api_key_var.get())
         self.log(f"[SteamGridDB] {msg}")
         if ok:
@@ -2348,13 +2364,13 @@ class heroicToSteamApp:
             messagebox.showwarning("SteamGridDB", msg)
 
     def _download_art_list(self, items: List[Tuple[str, int]], user_dir: Path) -> Dict[int, str]:
-        """Baixa artes para uma lista de jogos recém-adicionados."""
+        """Download artwork for a list of newly added games."""
         api_key = self.sgdb_api_key_var.get().strip()
         if not api_key:
-            self.log("[SteamGridDB] Ignorado: API Key não preenchida na aba SteamGridDB.")
+            self.log("[SteamGridDB] Skipped: no API key is configured.")
             return {}
         if requests is None:
-            self.log("[SteamGridDB] Ignorado: instale 'requests' (pip install --user requests).")
+            self.log("[SteamGridDB] Skipped: install the 'requests' library (pip install --user requests).")
             return {}
 
         grid_dir = user_dir / "config" / "grid"
@@ -2378,19 +2394,22 @@ class heroicToSteamApp:
                         icon_paths[signed_appid] = str(grid_dir / fname)
                         break
             else:
-                self.log(f"  [ART-AVISO] {detail}")
+                self.log(f"  [ART WARNING] {detail}")
 
-        self.log(f"[SteamGridDB] Concluído: {ok_count}/{len(items)} jogo(s) com artes salvas em {grid_dir}.")
+        self.log(f"[SteamGridDB] Finished: artwork saved for {ok_count}/{len(items)} game(s) in {grid_dir}.")
         return icon_paths
     
     def download_art_for_existing_steam_games(self, selected_only: bool = False):
-        """Baixa artes para jogos já registrados nos atalhos da conta selecionada."""
+        """Download artwork for games already registered in the selected account's shortcuts."""
         user_dir = self._get_current_user_dir()
         if not user_dir:
-            messagebox.showerror("Erro", "Nenhuma conta do Steam selecionada.")
+            messagebox.showerror("Error", "No Steam account is selected.")
             return
         if not self.sgdb_api_key_var.get().strip():
-            messagebox.showwarning("API Key ausente", "Preencha sua API Key do SteamGridDB na aba SteamGridDB primeiro.")
+            messagebox.showwarning(
+                "API key missing",
+                "Enter and save your SteamGridDB API key in the SteamGridDB tab first.",
+            )
             return
 
         _data, _titles, _opts, _max_idx, title_to_appid = load_steam_shortcuts(user_dir)
@@ -2412,24 +2431,24 @@ class heroicToSteamApp:
         if not targets:
             if selected_only:
                 messagebox.showinfo(
-                    "Nada selecionado",
-                    "Selecione jogos já adicionados ao Steam. Desmarque 'Apenas jogos que ainda não estão no Steam' para exibi-los.",
+                    "No synced games selected",
+                    "Select games already in Steam. Uncheck 'Only show games not already in Steam' to display them.",
                 )
             else:
-                messagebox.showinfo("Nada para baixar", "Nenhum jogo sincronizado encontrado para a conta atual.")
+                messagebox.showinfo("Nothing to download", "No synced games were found for the selected account.")
             return
 
-        self.log(f"[SteamGridDB] Baixando artes para {len(targets)} jogo(s) já no Steam...")
+        self.log(f"[SteamGridDB] Downloading artwork for {len(targets)} game(s) already in Steam...")
         icon_paths = self._download_art_list(targets, user_dir)
         self._update_shortcuts_icons(user_dir, icon_paths)
-        messagebox.showinfo("SteamGridDB", "Download de artes concluído. Veja o log para detalhes.")
+        messagebox.showinfo("SteamGridDB", "Artwork download finished. See the activity log for details.")
 
     def _update_shortcuts_icons(self, user_dir: Path, icon_paths: Dict[int, str]):
-        """Atualiza os campos de ícone dos atalhos com as artes baixadas."""
+        """Update shortcut icon fields with the downloaded artwork paths."""
         if not icon_paths:
             return
         if self.refresh_steam_status() and not self.allow_steam_running_var.get():
-            self.log("[ÍCONE] Steam aberto: 'icon' salvo em config/grid/, mas shortcuts.vdf não foi alterado.")
+            self.log("[ICON] Steam is running: the icon was saved in config/grid/, but shortcuts.vdf was not changed.")
             return
 
         config_dir = user_dir / "config"
@@ -2457,19 +2476,19 @@ class heroicToSteamApp:
         serialized = buf.getvalue()
 
         fd, tmp_name = tempfile.mkstemp(dir=str(config_dir), prefix=".shortcuts_", suffix=".tmp")
-        # A escrita por arquivo temporário evita deixar um VDF parcial em caso de falha.
+        # Writing to a temporary file prevents leaving a partial VDF if the operation fails.
         try:
             with os.fdopen(fd, "wb") as tmp_file:
                 tmp_file.write(serialized)
             os.replace(tmp_name, shortcuts_path)
-            self.log(f"[ÍCONE] Campo 'icon' atualizado para {updated} jogo(s) no shortcuts.vdf.")
+            self.log(f"[ICON] Updated the 'icon' field for {updated} game(s) in shortcuts.vdf.")
         except Exception as e:
             if os.path.exists(tmp_name):
                 os.remove(tmp_name)
-            self.log(f"[ERRO] Falha ao atualizar ícones no shortcuts.vdf: {e}")
+            self.log(f"[ERROR] Could not update icons in shortcuts.vdf: {e}")
 
     def _set_all_junk_filters(self, value: bool):
-        """Marca ou desmarca simultaneamente todos os filtros padrão e personalizados."""
+        """Enable or disable all default and custom filters at once."""
         for var in self.pattern_vars.values():
             var.set(value)
         for idx, var in enumerate(self.custom_pattern_vars):
@@ -2479,7 +2498,7 @@ class heroicToSteamApp:
         self.scan_libraries()
 
     def _rebuild_custom_patterns_ui(self):
-        """Reconstrói os controles visuais das regras JUNK_PATTERNS personalizadas."""
+        """Rebuild the controls for custom JUNK_PATTERNS rules."""
         for w in self.custom_patterns_frame.winfo_children():
             w.destroy()
         self.custom_pattern_vars.clear()
@@ -2489,7 +2508,7 @@ class heroicToSteamApp:
 
         tk.Label(
             self.custom_patterns_frame,
-            text="Regras adicionadas da lista de pendentes:",
+            text="Custom rules created from pending games:",
             bg=PALETTE["bg_card"],
             fg=PALETTE["text_muted"],
             font=("Sans", 8, "bold"),
@@ -2500,34 +2519,33 @@ class heroicToSteamApp:
             self.custom_pattern_vars.append(var)
             cb = make_checkbox(
                 self.custom_patterns_frame,
-                text=f"{item.get('label')}  [{item.get('pattern')}]",
+                text=f"{item.get('label')}",
                 variable=var,
                 command=self._on_custom_toggle,
                 bg=PALETTE["bg_card"],
                 fg=PALETTE["purple_hover"],
-                font_size=8,
-                tooltip=f"Regra personalizada: {item.get('pattern')}",
+                font_size=8
             )
             cb.pack(anchor="w")
 
     def _on_custom_toggle(self):
-        """Atualiza o estado de uma regra personalizada e persistência associada."""
+        """Update the custom rule state and save the related preferences."""
         for idx, var in enumerate(self.custom_pattern_vars):
             if idx < len(self.custom_patterns):
                 self.custom_patterns[idx]["enabled"] = bool(var.get())
         self.scan_libraries()
 
     def on_save_filters(self):
-        """Persiste filtros padrão, regras personalizadas e configuração SteamGridDB."""
+        """Save default filters, custom rules, and SteamGridDB settings."""
         self._persist_all()
-        self.log(f"[FILTROS] Salvos em {FILTER_CONFIG_PATH.name}")
-        messagebox.showinfo("Filtros salvos", "As configurações de filtro foram salvas.")
+        self.log(f"[FILTERS] Saved to {FILTER_CONFIG_PATH.name}")
+        messagebox.showinfo("Filters saved", "Your filter settings were saved.")
 
     def on_reset_filters(self):
-        """Restaura filtros padrão após confirmar a perda das regras personalizadas."""
+        """Restore default filters after confirming removal of custom rules."""
         if not messagebox.askyesno(
-            "Resetar filtros",
-            "Isso removerá todas as regras adicionadas da lista de pendentes e restaurará os filtros padrão. Continuar?",
+            "Reset filters",
+            "This removes all custom rules created from pending games and restores the default filters. Continue?",
         ):
             return
 
@@ -2538,18 +2556,18 @@ class heroicToSteamApp:
         self.custom_patterns.clear()
         self._rebuild_custom_patterns_ui()
         self._persist_all()
-        self.log("[FILTROS] Resetados para os valores padrão e regras customizadas removidas.")
+        self.log("[FILTERS] Restored the default filters and removed all custom rules.")
         self.scan_libraries()
 
     def log(self, message: str):
-        """Acrescenta uma mensagem ao log compartilhado da interface."""
+        """Append a message to the shared activity log."""
         self.log_box.configure(state="normal")
         self.log_box.insert("end", f"{message}\n")
         self.log_box.see("end")
         self.log_box.configure(state="disabled")
 
     def _get_active_patterns(self) -> List[Tuple[str, str]]:
-        """Devolve as regras de filtro atualmente habilitadas pela interface."""
+        """Return the filter rules currently enabled in the interface."""
         enabled_map = {label: bool(var.get()) for label, var in self.pattern_vars.items()}
         for idx, var in enumerate(self.custom_pattern_vars):
             if idx < len(self.custom_patterns):
@@ -2557,32 +2575,32 @@ class heroicToSteamApp:
         return get_active_patterns(enabled_map, self.custom_patterns)
 
     def _set_all_games(self, value: bool):
-        """Seleciona ou desmarca todos os jogos exibidos."""
+        """Select or deselect all currently displayed games."""
         for var in self.game_vars.values():
             var.set(value)
         self._update_selected_count()
 
     def _update_selected_count(self):
-        """Atualiza o contador de jogos selecionados no rodapé."""
+        """Update the selected-game count in the footer."""
         count = sum(1 for var in self.game_vars.values() if var.get())
-        self.info_footer.config(text=f"{count} selecionado(s) de {len(self.displayed_games)} exibido(s)")
+        self.info_footer.config(text=f"{count} selected of {len(self.displayed_games)} shown")
 
     def refresh_steam_status(self) -> bool:
-        """Verifica processos Steam e habilita ou bloqueia a sincronização conforme a configuração."""
+        """Check for Steam processes and enable or block syncing based on the setting."""
         running = get_running_steam_processes()
         allow_running = bool(self.allow_steam_running_var.get())
 
         if running:
             if allow_running:
                 self.status_badge.config(
-                    text="● Steam Aberto (--allow-steam-running)",
+                    text="● Steam running (--allow-steam-running)",
                     bg=PALETTE["purple"],
                     fg=PALETTE["on_accent"],
                 )
                 set_button_enabled(self.sync_btn, bool(self.displayed_games))
             else:
                 self.status_badge.config(
-                    text="● Steam Aberto (Bloqueado)",
+                    text="● Steam running (sync blocked)",
                     bg=PALETTE["danger"],
                     fg=PALETTE["danger_fg"],
                 )
@@ -2590,7 +2608,7 @@ class heroicToSteamApp:
             return True
         else:
             self.status_badge.config(
-                text="● Steam Fechado (Seguro)",
+                text="● Steam closed (safe to sync)",
                 bg=PALETTE["green"],
                 fg=PALETTE["on_green"],
             )
@@ -2598,7 +2616,7 @@ class heroicToSteamApp:
             return False
 
     def _get_current_user_dir(self) -> Optional[Path]:
-        """Resolve o diretório Steam da conta selecionada na interface."""
+        """Resolve the Steam directory for the account selected in the interface."""
         uid = self.selected_user_var.get()
         for d in self.user_dirs:
             if d.name == uid:
@@ -2606,7 +2624,7 @@ class heroicToSteamApp:
         return None
 
     def scan_libraries(self):
-        """Relê bibliotecas, aplica filtros e reconstrói a lista de jogos pendentes."""
+        """Rescan libraries, apply filters, and rebuild the pending-games list."""
         for widget in self.games_frame.winfo_children():
             widget.destroy()
         self.game_vars.clear()
@@ -2616,12 +2634,12 @@ class heroicToSteamApp:
         self.refresh_all_games_tab()
 
         if not self.heroic_dir:
-            self.log("[ERRO] Pasta do Heroic não encontrada.")
+            self.log("[ERROR] Heroic library folder was not found.")
             return
 
         user_dir = self._get_current_user_dir()
         if not user_dir:
-            self.log("[ERRO] Nenhuma conta do Steam encontrada.")
+            self.log("[ERROR] No Steam account was found.")
             return
 
         active_patterns = self._get_active_patterns()
@@ -2642,7 +2660,7 @@ class heroicToSteamApp:
             else:
                 pending_all.append(game)
 
-            store_ok = selected_store == "Todas" or game["store"] == selected_store
+            store_ok = selected_store == "All" or game["store"] == selected_store
             steam_ok = (not only_not_in_steam) or (not in_steam)
 
             if store_ok and steam_ok:
@@ -2651,17 +2669,17 @@ class heroicToSteamApp:
         self.last_pending_candidates = pending_all
 
         self.summary_label.config(
-            text=f"No Steam: {len(self.already_synced)} | Pendentes: {len(pending_all)} | Filtrados: {len(filtered)}"
+            text=f"Already in Steam: {len(self.already_synced)} | Pending: {len(pending_all)} | Filtered: {len(filtered)}"
         )
 
         if not quiet_filter:
             for item in filtered:
-                self.log(f"  [FILTRADO] {item['title']} ({item['store']}) -> {item['reason']}")
+                self.log(f"  [FILTERED] {item['title']} ({item['store']}) -> {item['reason']}")
 
         if not self.displayed_games:
             tk.Label(
                 self.games_frame,
-                text="Nenhum jogo corresponde aos filtros atuais.",
+                text="No games match the current filters.",
                 bg=PALETTE["bg_main"],
                 fg=PALETTE["text_muted"],
                 font=("Sans", 10),
@@ -2675,7 +2693,7 @@ class heroicToSteamApp:
                 var = tk.BooleanVar(value=not in_steam)
                 self.game_vars[key] = var
 
-                suffix = " (já no Steam)" if in_steam else ""
+                suffix = " (already in Steam)" if in_steam else ""
                 cb = make_checkbox(
                     self.games_frame,
                     text=f"{game['title']}  [{game['store']}]{suffix}",
@@ -2683,24 +2701,23 @@ class heroicToSteamApp:
                     command=self._update_selected_count,
                     bg=PALETTE["bg_main"],
                     fg=PALETTE["text_muted"] if in_steam else PALETTE["text_main"],
-                    font_size=9,
-                    tooltip=game["launch_uri"],
-                )
+                    font_size=9
+                    )
                 cb.pack(fill="x", padx=6, pady=1)
 
         self._update_selected_count()
         self.refresh_steam_status()
 
     def view_pending_dry_run(self):
-        """Mostra os jogos pendentes sem alterar o arquivo shortcuts.vdf."""
+        """Show pending games without changing shortcuts.vdf."""
         self.scan_libraries()
         user_dir = self._get_current_user_dir()
         uid_str = user_dir.name if user_dir else "?"
 
-        self.log(f"=== [--dry-run] Jogos pendentes (Steam ID {uid_str}) ===")
+        self.log(f"=== [--dry-run] Pending games (Steam ID {uid_str}) ===")
         for game in self.last_pending_candidates:
-            self.log(f"  [PENDENTE] {game['title']} ({game['store']}) -> {game['launch_uri']}")
-        self.log(f"Total pendentes (--dry-run): {len(self.last_pending_candidates)} | Nenhum arquivo alterado.")
+            self.log(f"  [PENDING] {game['title']} ({game['store']}) -> {game['launch_uri']}")
+        self.log(f"Pending total (--dry-run): {len(self.last_pending_candidates)} | No files were changed.")
 
         for w in self.junk_list_frame.winfo_children():
             w.destroy()
@@ -2709,7 +2726,7 @@ class heroicToSteamApp:
         if not self.last_pending_candidates:
             tk.Label(
                 self.junk_list_frame,
-                text="Nenhum jogo pendente para adicionar ao filtro.",
+                text="No pending games are available to add as filters.",
                 bg=PALETTE["bg_main"],
                 fg=PALETTE["text_muted"],
                 font=("Sans", 9),
@@ -2728,18 +2745,21 @@ class heroicToSteamApp:
                 bg=PALETTE["bg_main"],
                 fg=PALETTE["text_main"],
                 font_size=9,
-                tooltip=f"Marque para transformar '{game['title']}' em regra JUNK_PATTERNS",
+                tooltip=f"Select '{game['title']}' to create a custom JUNK_PATTERNS filter.",
             )
             cb.pack(fill="x", padx=6, pady=1)
 
     def add_selected_pending_to_junk(self):
-        """Promove títulos pendentes selecionados para regras JUNK_PATTERNS personalizadas."""
+        """Promote selected pending titles to custom JUNK_PATTERNS rules."""
         selected = [
             g for g in self.last_pending_candidates
             if self.pending_for_junk_vars.get(f"{g['runner']}:{g['app_name']}", tk.BooleanVar(value=False)).get()
         ]
         if not selected:
-            messagebox.showinfo("Nada marcado", "Marque pelo menos um item pendente para adicionar ao JUNK_PATTERNS.")
+            messagebox.showinfo(
+                "Nothing selected",
+                "Select at least one pending game to add it as a JUNK_PATTERNS filter.",
+            )
             return
 
         existing_pats = {str(p.get("pattern", "")).lower() for p in self.custom_patterns}
@@ -2757,28 +2777,28 @@ class heroicToSteamApp:
                 })
                 existing_pats.add(pattern.lower())
                 added += 1
-                self.log(f"[JUNK_PATTERNS] Adicionado: '{title}' -> {pattern}")
+                self.log(f"[JUNK_PATTERNS] Added '{title}' -> {pattern}")
 
         if added > 0:
             self._rebuild_custom_patterns_ui()
             self._persist_all()
             self.view_pending_dry_run()
         else:
-            self.log("[JUNK_PATTERNS] Os itens marcados já estavam nas regras.")
+            self.log("[JUNK_PATTERNS] All selected games already have custom rules.")
 
     def restore_library(self):
-        """Restaura o shortcuts.vdf a partir do backup mais adequado disponível."""
+        """Restore shortcuts.vdf from the most suitable available backup."""
         steam_running = self.refresh_steam_status()
         if steam_running and not self.allow_steam_running_var.get():
             messagebox.showwarning(
-                "Steam em execução",
-                "Feche o Steam completamente ou marque '--allow-steam-running' antes de restaurar o library.",
+                "Steam is running",
+                "Fully exit Steam before restoring the library, or enable '--allow-steam-running' and proceed with caution.",
             )
             return
 
         user_dir = self._get_current_user_dir()
         if not user_dir:
-            messagebox.showerror("Erro", "Nenhuma conta do Steam selecionada.")
+            messagebox.showerror("Error", "No Steam account is selected.")
             return
 
         config_dir = user_dir / "config"
@@ -2790,40 +2810,43 @@ class heroicToSteamApp:
             if backups:
                 bak_path = backups[0]
             else:
-                messagebox.showerror("Backup não encontrado", f"Nenhum arquivo shortcuts.vdf.bak encontrado em:\n{config_dir}")
+                messagebox.showerror(
+                    "Backup not found",
+                    f"No shortcuts.vdf backup was found in:\n{config_dir}",
+                )
                 return
 
         if not messagebox.askyesno(
-            "Restaurar library",
-            f"Restaurar shortcuts.vdf a partir de:\n{bak_path.name}\n\nPara o Steam ID: {user_dir.name}?",
+            "Restore Steam library",
+            f"Restore shortcuts.vdf from:\n{bak_path.name}\n\nFor Steam account: {user_dir.name}?",
         ):
             return
 
         try:
             shutil.copy2(bak_path, shortcuts_path)
-            self.log(f"[RESTAURADO] {bak_path.name} -> {shortcuts_path}")
-            messagebox.showinfo("Sucesso", "Library (shortcuts.vdf) restaurada com sucesso!")
+            self.log(f"[RESTORED] {bak_path.name} -> {shortcuts_path}")
+            messagebox.showinfo("Restore complete", "The Steam library (shortcuts.vdf) was restored successfully.")
             self.scan_libraries()
         except Exception as e:
-            self.log(f"[ERRO] Falha ao restaurar library: {e}")
-            messagebox.showerror("Erro ao restaurar", str(e))
+            self.log(f"[ERROR] Could not restore the Steam library: {e}")
+            messagebox.showerror("Restore failed", str(e))
 
     def sync_selected(self):
-        """Adiciona os jogos selecionados ao shortcuts.vdf com backup e tratamento seguro."""
+        """Add selected games to shortcuts.vdf with a backup and safe-write handling."""
         steam_running = self.refresh_steam_status()
         if steam_running and not self.allow_steam_running_var.get():
             messagebox.showwarning(
-                "Steam em execução",
-                "Feche o Steam completamente antes de adicionar os jogos para evitar conflitos.",
+                "Steam is running",
+                "Fully exit Steam before adding games to avoid conflicts with shortcuts.vdf.",
             )
             return
 
         if steam_running and self.allow_steam_running_var.get():
             if not messagebox.askyesno(
-                "Aviso: Steam aberto",
-                "O Steam está em execução e '--allow-steam-running' está ativo.\n"
-                "Gravar shortcuts.vdf com o Steam aberto pode causar conflito ou ser sobrescrito ao fechar o Steam.\n"
-                "Deseja continuar mesmo assim?",
+                "Steam is still running",
+                "The '--allow-steam-running' option is enabled.\n"
+                "Changes to shortcuts.vdf may conflict with Steam or be overwritten when Steam exits.\n"
+                "Continue anyway?",
             ):
                 return
 
@@ -2836,7 +2859,7 @@ class heroicToSteamApp:
             if self.game_vars.get(f"{g['runner']}:{g['app_name']}", tk.BooleanVar(value=False)).get()
         ]
         if not to_add:
-            messagebox.showinfo("Nada selecionado", "Selecione pelo menos um jogo para adicionar.")
+            messagebox.showinfo("Nothing selected", "Select at least one game to add.")
             return
 
         config_dir = user_dir / "config"
@@ -2885,7 +2908,7 @@ class heroicToSteamApp:
             self.log(f"  [+] {title} ({game['store']}) -> {uri}")
 
         if not added_items:
-            self.log("Nenhum jogo novo precisou ser gravado.")
+            self.log("No new games were added; the selected games are already in Steam.")
             return
 
         buf = io.BytesIO()
@@ -2893,12 +2916,12 @@ class heroicToSteamApp:
         serialized = buf.getvalue()
 
         if shortcuts_path.exists():
-            # Mantém um backup com data/hora e um alias estável para restauração rápida.
+            # Keep a timestamped backup and a stable alias for quick restoration.
             stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
             backup_path = config_dir / f"shortcuts.vdf.{stamp}.bak"
             shutil.copy2(shortcuts_path, backup_path)
             shutil.copy2(shortcuts_path, config_dir / "shortcuts.vdf.bak")
-            self.log(f"[BACKUP] Salvo em {backup_path.name}")
+            self.log(f"[BACKUP] Saved as {backup_path.name}")
 
         fd, tmp_name = tempfile.mkstemp(dir=str(config_dir), prefix=".shortcuts_", suffix=".tmp")
         try:
@@ -2908,29 +2931,29 @@ class heroicToSteamApp:
         except Exception as e:
             if os.path.exists(tmp_name):
                 os.remove(tmp_name)
-            self.log(f"[ERRO] Falha ao gravar shortcuts.vdf: {e}")
-            messagebox.showerror("Erro ao salvar", str(e))
+            self.log(f"[ERROR] Could not write shortcuts.vdf: {e}")
+            messagebox.showerror("Save failed", str(e))
             return
 
-        self.log(f"[SUCESSO] {len(added_items)} jogo(s) adicionados ao Steam ID {user_dir.name}!")
+        self.log(f"[SUCCESS] Added {len(added_items)} game(s) to Steam account {user_dir.name}.")
 
         if self.sgdb_auto_download_var.get():
-            self.log("[SteamGridDB] Baixando artes automaticamente para os jogos adicionados...")
+            self.log("[SteamGridDB] Downloading artwork for the newly added games...")
             icon_paths = self._download_art_list(added_items, user_dir)
             self._update_shortcuts_icons(user_dir, icon_paths)
 
-        messagebox.showinfo("Sucesso", f"{len(added_items)} jogo(s) foram adicionados ao Steam com sucesso!")
+        messagebox.showinfo("Sync complete", f"Added {len(added_items)} game(s) to Steam successfully.")
         self.scan_libraries()
         self.refresh_all_games_tab()
 
 
 def parse_cli_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
-    """Analisa argumentos de linha de comando e registra os exemplos disponíveis."""
+    """Parse command-line arguments and register the available examples."""
     parser = argparse.ArgumentParser(
         prog="void-v.py",
-        description="Void V — Heroic → Steam Sync (GUI & utilitário CLI)",
+        description="Void V — Heroic to Steam Sync (GUI and CLI)",
         epilog=(
-            "Exemplos:\n"
+            "Examples:\n"
             "  python3 void-v.py\n"
             "  python3 void-v.py --dry-run\n"
             "  python3 void-v.py --dry-run --quiet-filter\n"
@@ -2941,39 +2964,39 @@ def parse_cli_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     parser.add_argument(
         "--dry-run",
         action="store_true",
-        help="Simula a leitura dos jogos pendentes sem alterar o shortcuts.vdf.",
+        help="Preview pending games without changing shortcuts.vdf.",
     )
     parser.add_argument(
         "--quiet-filter",
         action="store_true",
-        help="Oculta as linhas [FILTRADO] no log durante a leitura/simulação.",
+        help="Hide [FILTERED] log entries while scanning or previewing.",
     )
     parser.add_argument(
         "--allow-steam-running",
         action="store_true",
-        help="Permite executar mesmo com processos do Steam abertos (use com cautela).",
+        help="Allow changes while Steam is running (use with caution).",
     )
     parser.add_argument(
         "--restore",
         action="store_true",
-        help="Aciona a restauração do shortcuts.vdf a partir do backup (.bak).",
+        help="Restore shortcuts.vdf from its .bak backup.",
     )
     parser.add_argument(
         "--user-id",
         type=str,
         default=None,
-        help="Pré-seleciona o Steam User ID desejado.",
+        help="Preselect a Steam User ID.",
     )
     return parser.parse_args(argv)
 
 
 def main():
-    """Inicializa a interface Tkinter e aplica flags iniciais após a construção da janela."""
+    """Initialize the Tkinter interface and apply startup flags after building the window."""
     args = parse_cli_args()
     root = tk.Tk()
     app = heroicToSteamApp(root)
 
-    # Aplica flags iniciais vindas do terminal
+    # Apply startup flags passed from the terminal.
     if args.quiet_filter:
         app.quiet_filter_var.set(True)
     if args.allow_steam_running:

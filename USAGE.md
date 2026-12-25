@@ -128,12 +128,12 @@ If **Void V** does not appear in your menu or fails to open when clicked:
    * Toggle default filter rules to skip unwanted entries (demos, tools, redistributables, etc.) and save your local preferences.
    * Promote pending unwanted titles directly into custom `JUNK_PATTERNS` rules.
    * Filter by store (*Epic*, *GOG*, *Amazon*, *Heroic-Sideload*), hide `[FILTRADO]` log lines, or show only titles not yet present in Steam.
-4. **Add new games:** select pending titles and click **Add selected to Steam**. Close Steam first (unless you explicitly allow it to be running). Void V creates a `.bak` backup of `shortcuts.vdf` before writing changes. To download artwork for newly added games during this step, enable **Download SteamGridDB artwork when syncing**.
+4. **Add new games:** select pending titles and click **Add selected games to Steam**. Close Steam first (unless you explicitly allow it to be running). Void V creates a `.bak` backup of `shortcuts.vdf` before writing changes. To download artwork for newly added games during this step, enable **Download SteamGridDB artwork when syncing**.
 5. **Download artwork for selected games already in Steam:**
-   * In the **Sync** tab, uncheck **Apenas jogos que ainda não estão no Steam** (*Only games not already in Steam*) to show existing Heroic titles. Already-synced rows are unchecked by default.
-   * Select the existing games you want and click **Baixar artes dos selecionados** (*Download artwork for selected*). This downloads artwork only for selected games already in Steam; it does not add them again. Selected pending games are ignored by this action.
+   * In the **Sync** tab, uncheck **Only show games not already in Steam** to show existing Heroic titles. Already-synced rows are unchecked by default.
+   * Select the existing games you want and click **Download selected artwork**. This downloads artwork only for selected games already in Steam; it does not add them again. Selected pending games are ignored by this action.
    * Close Steam first so Void V can update the shortcuts file with downloaded icon paths. If Steam is open and running is not allowed, artwork files may download but the shortcuts file is left unchanged.
-6. **Download artwork for all existing games:** the **SteamGridDB** tab also has **Baixar artes para jogos já no Steam** (*Download artwork for games already in Steam*), which runs the batch download for all matching Heroic games in the selected account. Use the Sync-tab action above when you only want a few.
+6. **Download artwork for all existing games:** the **SteamGridDB** tab also has **Download artwork for all games already in Steam**, which runs the batch download for all matching Heroic games in the selected account. Use the Sync-tab action above when you only want a few.
 7. **Restore if needed:** use the **Restore** action to revert `shortcuts.vdf` from its `.bak` backup.
 8. **Browse all games:** open the **All Games** tab to cross-reference locally installed titles with cached Steam account data (`cache/steam_owned_cache.json`).
 
