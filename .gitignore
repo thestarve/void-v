@@ -1,0 +1,27 @@
+# Byte-compiled / cache / distribuição Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+*.spec
+
+# Ambientes virtuais
+.venv/
+venv/
+env/
+.env
+
+# Dados locais, cache, configurações geradas e backups do app
+cache/
+*.bak
+heroic_to_steam_filters.json
+api_config.json
+
+# Arquivos temporários, logs locais e IDEs
+*.log
+*.swp
+*~
+.vscode/
+.idea/

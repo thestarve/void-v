@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="voidGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#AD33FF" />
+      <stop offset="55%" stop-color="#9500FF" />
+      <stop offset="100%" stop-color="#6A00B8" />
+    </linearGradient>
+    <linearGradient id="accentFacet" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#33E0A5" />
+      <stop offset="100%" stop-color="#00D68F" />
+    </linearGradient>
+  </defs>
+
+  
+  <rect x="16" y="16" width="480" height="480" rx="96" fill="#18181B" stroke="#3F3F46" stroke-width="6" />
+
+  
+  <rect x="44" y="44" width="424" height="424" rx="72" fill="#242428" />
+
+  
+  <polygon points="116,136 184,136 256,348 214,348" fill="url(#voidGrad)" />
+
+  
+  <polygon points="328,136 396,136 298,388 256,388" fill="url(#voidGrad)" />
+
+  
+  <polygon points="222,136 256,136 277,220 256,268" fill="#18181B" />
+
+  
+  <polygon points="235,348 277,348 256,396" fill="url(#accentFacet)" />
+</svg>

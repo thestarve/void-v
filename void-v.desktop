@@ -1,0 +1,13 @@
+cat <<'EOF' > void-v.desktop
+[Desktop Entry]
+Type=Application
+Name=Void V
+GenericName=Heroic → Steam Sync
+Comment=Sync Heroic Games Launcher titles with Steam on Linux
+Exec=/usr/bin/env python3 "/full/path/to/void-v/void-v.py"
+Path=/full/path/to/void-v
+Icon=/full/path/to/void-v/assets/icon.png
+Terminal=false
+Categories=Utility;Game;
+StartupNotify=true
+EOF
