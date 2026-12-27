@@ -1,26 +1,31 @@
 # Void V — Heroic → Steam Sync
 
-**Void V** bridges the gap between the Heroic Games Launcher and Steam vaults on Linux. It provides a lightweight Python/Tkinter desktop GUI to sync games from **Heroic** to **Steam**, featuring automatic `shortcuts.vdf` backups, customizable filters (`JUNK_PATTERNS`), optional **SteamGridDB** artwork downloads, and a unified **All Games** tab (including uninstalled Steam account titles via manual Steam Web API lookup and local caching).
+**Void V** is a lightweight, non-destructive Linux desktop utility (Python/Tkinter) that syncs **Heroic Games Launcher** titles into Steam (`shortcuts.vdf`) and manages **SteamGridDB** artwork for both Heroic and other **non-Steam / sideloaded** shortcuts (such as Lutris, Hydra, or RetroArch).
+
+It also includes automatic `shortcuts.vdf` backups, customizable `JUNK_PATTERNS` filters, and a unified **All Games** tab (including uninstalled Steam account titles via manual Steam Web API lookup with local caching).
+
+For detailed usage instructions and CLI/GUI workflows, see [`USAGE.md`](USAGE.md).
 
 ## Key Features
 
-- **Safe Steam synchronization:** automatically creates a `.bak` backup of `shortcuts.vdf` before writing changes and lets you restore your library if needed.
-- **Pending games review workflow:** use **Ver jogos pendentes (`--dry-run`)** to preview what will be added, inspect unwanted entries, and turn them into `JUNK_PATTERNS` filter rules.
-- **Filters & customization:** toggle default filter patterns, add custom rules, filter by store, and save/reset local preferences.
-- **SteamGridDB (optional):** automatically download artwork (cover, banner, hero, and logo) while syncing when an API key is configured.
-- **All Games tab & Steam Web API:** cross-references locally installed titles with your Steam account via a manual trigger, caches results locally in `cache/steam_owned_cache.json`, and avoids duplicating already installed games (`appmanifest_*.acf`).
+* **Safe Steam synchronization:** automatically creates a `.bak` backup of `shortcuts.vdf` before writing changes and lets you restore your Steam library at any time.
+* **Non-Steam & sideloaded discovery:** uncheck *"Only show games not already in Steam"* to inspect `shortcuts.vdf` and manage artwork for existing Heroic titles as well as other non-Steam shortcuts (Lutris, Hydra, RetroArch, etc.).
+* **Pending games review workflow:** use **Preview pending games (`--dry-run`)** to see what would be added, inspect unwanted entries, and turn them into custom `JUNK_PATTERNS` filter rules.
+* **Filters & customization:** toggle built-in filter patterns, add custom rules, filter by store (`Epic`, `GOG`, `Amazon`, `Heroic-Sideload`, `Steam shortcut`), and save/reset local preferences.
+* **SteamGridDB (optional & safe):** download artwork (cover, banner, hero, and logo) when syncing or explicitly for selected existing shortcuts—designed to protect existing manual artwork from being overwritten.
+* **All Games tab & Steam Web API:** cross-references locally installed titles with your Steam account via a manual trigger, caches results locally in `cache/steam_owned_cache.json`, and avoids duplicating already installed games (`appmanifest_*.acf`).
 
 ## Security & Privacy
 
-- **No password or login session collection:** the app never asks for your Steam credentials or cookies.
-- **Local API key storage:** when set via the modal, your Steam Web API key is stored outside the repository at `~/.config/heroic-to-steam/api_config.json` with restricted file permissions (`0600`).
-- **Sanitized logs:** error messages and runtime logs are sanitized to prevent exposing sensitive data.
+* **No password or login session collection:** the app never asks for your Steam credentials or cookies.
+* **Local API key storage:** when configured via the app, your API key is stored outside the repository at `~/.config/heroic-to-steam/api_config.json` with restricted file permissions (`0600`).
+* **Sanitized logs:** error messages and runtime logs are sanitized to prevent exposing sensitive data.
 
 ## Requirements & Running on Linux
 
-- **Python 3** with `tkinter` support (uses standard library modules such as `urllib`, `stat`, `json`, `datetime`, and `pathlib`).
+* **Python 3** with **Tkinter** support (uses standard library modules such as `urllib`, `stat`, `json`, `datetime`, and `pathlib`).
 
-To check syntax and launch the application from the project directory:
+To verify syntax and launch the application from the project directory:
 
 ```bash
 python3 -m py_compile void-v.py
