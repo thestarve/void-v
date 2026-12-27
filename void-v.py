@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import List
 from datetime import datetime, timezone
 from pathlib import Path
-from tkinter import messagebox, scrolledtext, ttk
+from tkinter import messagebox, ttk
 from typing import Callable, Dict, List, Optional, Tuple
 
 try:
@@ -43,21 +43,24 @@ except ImportError:
 # ==================== DEFAULT COLOR PALETTE ====================
 
 PALETTE = {
-    "bg_main": "#18181B",       # Main background
-    "bg_secondary": "#242428",  # Secondary background
-    "bg_card": "#303036",       # Cards and panels
-    "purple": "#9500FF",        # Primary purple
-    "purple_hover": "#AD33FF",  # Purple hover state
-    "green": "#00D68F",         # Primary green
-    "green_hover": "#33E0A5",   # Green hover state
-    "text_main": "#F4F4F5",     # Primary text
-    "text_muted": "#A1A1AA",    # Secondary text
-    "border": "#3F3F46",        # Borders
-    "danger": "#EF4444",
-    "attention": "#FAA215",
-    "danger_fg": "#FFFFFF",
-    "on_accent": "#FFFFFF",
-    "on_green": "#09090B",
+    "bg_main": "#18181B",           # Main background
+    "bg_secondary": "#242428",      # Secondary background
+    "bg_card": "#303036",           # Cards and panels
+    "purple": "#9500FF",            # Primary purple
+    "purple_hover": "#AD33FF",      # Purple hover state
+    "green": "#00D68F",             # Primary green
+    "green_hover": "#33E0A5",       # Green hover state
+    "border": "#3F3F46",            # Borders
+    "danger": "#E41212",            # Danger / Warning
+    "attention": "#FA5615",         # Attention / Warning
+    "attention_hover": "#FA8715",   # Attention hover state
+    "fg_main": "#F4F4F5",           # Primary text
+    "fg_muted": "#A1A1AA",          # Secondary text
+    "fg_warning": "#FA5615",        # Warning text
+    "on_warning": "#FFFFFF",        # Text on warning colors
+    "on_accent": "#FFFFFF",         # Text on accent color
+    "on_green": "#09090B",          # Text on green color
+    "scrollbar_arrow": "#09090B",   # Scrollbar arrow color
 }
 
 
@@ -127,7 +130,7 @@ class ToolTip:
             inner,
             text=self.text,
             bg=PALETTE["bg_secondary"],
-            fg=PALETTE["text_main"],
+            fg=PALETTE["fg_main"],
             font=("Sans", 9),
             justify="left",
             wraplength=360,
@@ -158,14 +161,18 @@ def make_button(
         bg = PALETTE["green"]
         hover = PALETTE["green_hover"]
         fg = PALETTE["on_green"]
+    elif variant == "attention":
+        bg = PALETTE["attention"]
+        hover = PALETTE["attention_hover"]
+        fg = PALETTE["on_warning"]
     elif variant == "danger":
         bg = PALETTE["danger"]
-        hover = "#F87171"
-        fg = PALETTE["danger_fg"]
+        hover = PALETTE["danger"]
+        fg = PALETTE["on_warning"]
     else:
         bg = PALETTE["bg_card"]
         hover = PALETTE["border"]
-        fg = PALETTE["text_main"]
+        fg = PALETTE["fg_main"]
 
     btn = tk.Label(
         parent,
@@ -221,7 +228,7 @@ def set_button_enabled(btn: tk.Label, enabled: bool):
     else:
         btn.configure(
             bg=PALETTE["bg_secondary"],
-            fg=PALETTE["text_muted"],
+            fg=PALETTE["fg_muted"],
             cursor="arrow",
         )
 
@@ -232,7 +239,7 @@ def make_checkbox(
     variable: tk.BooleanVar,
     command: Optional[Callable] = None,
     bg: str = PALETTE["bg_card"],
-    fg: str = PALETTE["text_main"],
+    fg: str = PALETTE["fg_main"],
     font_size: int = 9,
     tooltip: str = "",
 ) -> tk.Checkbutton:
@@ -246,7 +253,7 @@ def make_checkbox(
         fg=fg,
         selectcolor=PALETTE["bg_main"],
         activebackground=bg,
-        activeforeground=PALETTE["text_main"],
+        activeforeground=PALETTE["fg_main"],
         highlightthickness=0,
         bd=0,
         font=("Sans", font_size),
@@ -899,19 +906,19 @@ class heroicToSteamApp:
             "Dark.TCombobox",
             fieldbackground=PALETTE["bg_main"],
             background=PALETTE["bg_card"],
-            foreground=PALETTE["text_main"],
+            foreground=PALETTE["fg_main"],
             selectbackground=PALETTE["purple"],
             selectforeground=PALETTE["on_accent"],
             bordercolor=PALETTE["border"],
             lightcolor=PALETTE["border"],
             darkcolor=PALETTE["border"],
-            arrowcolor=PALETTE["text_main"],
+            arrowcolor=PALETTE["scrollbar_arrow"],
             padding=4,
         )
         style.map(
             "Dark.TCombobox",
             fieldbackground=[("readonly", PALETTE["bg_main"])],
-            foreground=[("readonly", PALETTE["text_main"])],
+            foreground=[("readonly", PALETTE["fg_main"])],
             background=[("readonly", PALETTE["bg_card"])],
         )
         style.configure(
@@ -926,7 +933,7 @@ class heroicToSteamApp:
         style.configure(
         "Dark.TNotebook.Tab",
         background=PALETTE["bg_secondary"],
-        foreground=PALETTE["text_muted"],
+        foreground=PALETTE["fg_muted"],
         bordercolor=PALETTE["border"],
         lightcolor=PALETTE["border"],
         darkcolor=PALETTE["border"],
@@ -937,7 +944,7 @@ class heroicToSteamApp:
         style.map(
             "Dark.TNotebook.Tab",
             background=[("selected", PALETTE["purple"]), ("active", PALETTE["bg_card"])],
-            foreground=[("selected", PALETTE["on_accent"]), ("active", PALETTE["text_main"])],
+            foreground=[("selected", PALETTE["on_accent"]), ("active", PALETTE["fg_main"])],
         )
 
     def _get_sgdb_options(self) -> Dict[str, bool]:
@@ -972,7 +979,7 @@ class heroicToSteamApp:
         base_w = screen_w if screen_w <= 2560 else 1920
         base_h = screen_h if screen_h <= 1440 else 1080
 
-        win_w = max(920, min(int(base_w * 0.56), 1320))
+        win_w = max(920, min(int(base_w * 0.62), 1320))
         max_h = max(560, base_h - 32)
         win_h = max(560, min(int(base_h * 0.82), max_h))
 
@@ -990,6 +997,7 @@ class heroicToSteamApp:
             parent,
             bg=bg,
             highlightbackground=PALETTE["border"],
+            highlightcolor=PALETTE["border"],
             highlightthickness=1,
             padx=padx,
             pady=pady,
@@ -1076,7 +1084,7 @@ class heroicToSteamApp:
             title_wrap,
             text="Void V",
             bg=PALETTE["bg_main"],
-            fg=PALETTE["text_main"],
+            fg=PALETTE["fg_main"],
             font=("Sans", 14, "bold"),
         ).pack(side="left")
 
@@ -1084,7 +1092,7 @@ class heroicToSteamApp:
             title_wrap,
             text="— Heroic → Steam Sync",
             bg=PALETTE["bg_main"],
-            fg=PALETTE["text_muted"],
+            fg=PALETTE["fg_muted"],
             font=("Sans", 11),
         ).pack(side="left", padx=(6, 0), pady=(2, 0))
 
@@ -1113,26 +1121,31 @@ class heroicToSteamApp:
             log_frame,
             text="Activity log",
             bg=PALETTE["bg_main"],
-            fg=PALETTE["text_muted"],
+            fg=PALETTE["fg_muted"],
             font=("Sans", 9, "bold"),
         ).pack(anchor="w")
 
         log_border = self._make_bordered_frame(log_frame, bg=PALETTE["bg_secondary"], padx=0, pady=0)
         log_border.pack(fill="x", pady=2)
 
-        self.log_box = scrolledtext.ScrolledText(
+        self.log_box = tk.Text(
             log_border,
             height=6,
             bg=PALETTE["bg_secondary"],
-            fg=PALETTE["text_main"],
+            fg=PALETTE["fg_main"],
             font=("Monospace", 9),
-            insertbackground=PALETTE["text_main"],
+            insertbackground=PALETTE["fg_main"],
             state="disabled",
             relief="flat",
+            borderwidth=0,
+            highlightthickness=0,
             padx=6,
             pady=3,
         )
-        self.log_box.pack(fill="x")
+        log_scrollbar = ttk.Scrollbar(log_border, orient="vertical", command=self.log_box.yview)
+        self.log_box.configure(yscrollcommand=log_scrollbar.set)
+        self.log_box.pack(side="left", fill="both", expand=True)
+        log_scrollbar.pack(side="right", fill="y")
 
         # 3. Main tabs (Sync / SteamGridDB / All Games)
         notebook = ttk.Notebook(self.root, style="Dark.TNotebook")
@@ -1160,7 +1173,7 @@ class heroicToSteamApp:
             top_bar,
             text="Steam account:",
             bg=PALETTE["bg_secondary"],
-            fg=PALETTE["text_main"],
+            fg=PALETTE["fg_main"],
             font=("Sans", 9, "bold"),
         ).pack(side="left", padx=4)
 
@@ -1205,7 +1218,7 @@ class heroicToSteamApp:
             top_bar,
             text="",
             bg=PALETTE["bg_secondary"],
-            fg=PALETTE["text_muted"],
+            fg=PALETTE["fg_muted"],
             font=("Sans", 9),
         )
         self.summary_label.pack(side="right")
@@ -1224,7 +1237,7 @@ class heroicToSteamApp:
             junk_header,
             text="Filters (JUNK_PATTERNS)",
             bg=PALETTE["bg_card"],
-            fg=PALETTE["text_main"],
+            fg=PALETTE["fg_main"],
             font=("Sans", 10, "bold"),
         ).pack(side="left")
 
@@ -1247,7 +1260,7 @@ class heroicToSteamApp:
         patterns_grid = tk.Frame(left_card, bg=PALETTE["bg_card"])
         patterns_grid.pack(fill="x", pady=2)
 
-        cols = 6
+        cols = 7
         for idx, (label, _pat, _def, tip) in enumerate(DEFAULT_JUNK_ITEMS):
             r, c = divmod(idx, cols)
             cb = make_checkbox(
@@ -1256,7 +1269,7 @@ class heroicToSteamApp:
                 variable=self.pattern_vars[label],
                 command=self.scan_libraries,
                 bg=PALETTE["bg_card"],
-                fg=PALETTE["text_main"],
+                fg=PALETTE["fg_main"],
                 font_size=8,
                 tooltip=tip,
             )
@@ -1286,13 +1299,13 @@ class heroicToSteamApp:
         ).pack(side="left", padx=4)
 
         right_card = self._make_bordered_frame(filters_box, bg=PALETTE["bg_card"], padx=10, pady=6)
-        right_card.pack(side="right", fill="y", padx=(4, 0))
+        right_card.pack(side="right", fill="both", expand=True, padx=(0, 4))
 
         tk.Label(
             right_card,
             text="Options & additional filters",
             bg=PALETTE["bg_card"],
-            fg=PALETTE["text_main"],
+            fg=PALETTE["fg_main"],
             font=("Sans", 10, "bold"),
         ).pack(anchor="w", pady=(0, 2))
 
@@ -1302,7 +1315,7 @@ class heroicToSteamApp:
             variable=self.quiet_filter_var,
             command=self.scan_libraries,
             bg=PALETTE["bg_card"],
-            fg=PALETTE["text_main"],
+            fg=PALETTE["fg_main"],
             font_size=9,
             tooltip="Hide [FILTERED] log entries while scanning or previewing. This does not change which games are filtered.",
         ).pack(anchor="w", pady=1)
@@ -1313,7 +1326,7 @@ class heroicToSteamApp:
             variable=self.allow_steam_running_var,
             command=self.refresh_steam_status,
             bg=PALETTE["bg_card"],
-            fg=PALETTE["text_main"],
+            fg=PALETTE["fg_main"],
             font_size=9,
             tooltip="Allow shortcuts.vdf changes while Steam is open. Steam may overwrite those changes when it exits.",
         ).pack(anchor="w", pady=1)
@@ -1324,7 +1337,7 @@ class heroicToSteamApp:
             variable=self.only_not_in_steam_var,
             command=self.scan_libraries,
             bg=PALETTE["bg_card"],
-            fg=PALETTE["text_main"],
+            fg=PALETTE["fg_main"],
             font_size=9,
             tooltip="Show only Heroic games not found in this account's shortcuts.vdf. Uncheck to also show existing Heroic games and other Steam shortcuts.",
         ).pack(anchor="w", pady=1)
@@ -1346,7 +1359,7 @@ class heroicToSteamApp:
             store_row,
             text="Store:",
             bg=PALETTE["bg_card"],
-            fg=PALETTE["text_main"],
+            fg=PALETTE["fg_main"],
             font=("Sans", 9, "bold"),
         ).pack(side="left", padx=2)
 
@@ -1373,12 +1386,12 @@ class heroicToSteamApp:
             action_bar,
             text="",
             bg=PALETTE["bg_main"],
-            fg=PALETTE["text_muted"],
+            fg=PALETTE["fg_muted"],
             font=("Sans", 9),
         )
         self.info_footer.pack(side="left")
 
-        make_button(
+        self.download_for_existing_btn = make_button(
             action_bar,
             "Download selected artwork",
             lambda: self.download_art_for_existing_steam_games(selected_only=True),
@@ -1387,7 +1400,8 @@ class heroicToSteamApp:
                 "Download artwork only for selected games already in Steam. Uncheck "
                 "'Only show games not already in Steam' to display them."
             ),
-        ).pack(side="right", padx=(0, 8))
+        )
+        self.download_for_existing_btn.pack(side="right", padx=(0, 8))
 
         self.sync_btn = make_button(
             action_bar,
@@ -1401,7 +1415,7 @@ class heroicToSteamApp:
         )
         self.sync_btn.pack(side="right")
 
-        # Center area: Heroic library (left) + pending titles for JUNK_PATTERNS (right)
+        # Center area: Library (left) + pending titles for JUNK_PATTERNS (right)
         middle_panes = tk.Frame(parent, bg=PALETTE["bg_main"])
         middle_panes.pack(side="top", fill="both", expand=True, padx=14, pady=4)
 
@@ -1412,9 +1426,9 @@ class heroicToSteamApp:
         g_head.pack(fill="x", pady=(0, 2))
         tk.Label(
             g_head,
-            text="Heroic library",
+            text="Library",
             bg=PALETTE["bg_card"],
-            fg=PALETTE["text_main"],
+            fg=PALETTE["fg_main"],
             font=("Sans", 10, "bold"),
         ).pack(side="left")
 
@@ -1445,7 +1459,7 @@ class heroicToSteamApp:
             j_head,
             text="Pending games → JUNK_PATTERNS",
             bg=PALETTE["bg_card"],
-            fg=PALETTE["text_main"],
+            fg=PALETTE["fg_main"],
             font=("Sans", 10, "bold"),
         ).pack(side="left")
 
@@ -1461,7 +1475,7 @@ class heroicToSteamApp:
             junk_panel,
             text="Click 'Preview pending games', then check titles to add as filters:",
             bg=PALETTE["bg_card"],
-            fg=PALETTE["text_muted"],
+            fg=PALETTE["fg_muted"],
             font=("Sans", 8),
         ).pack(anchor="w", pady=(0, 2))
 
@@ -1486,7 +1500,7 @@ class heroicToSteamApp:
             api_card,
             text="SteamGridDB API settings",
             bg=PALETTE["bg_card"],
-            fg=PALETTE["text_main"],
+            fg=PALETTE["fg_main"],
             font=("Sans", 11, "bold"),
         ).pack(anchor="w", pady=2)
 
@@ -1494,7 +1508,7 @@ class heroicToSteamApp:
             api_card,
             text=f"Create an API key at {SGDB_API_KEY_URL} (API v2: {SGDB_BASE_URL}), then paste it below:",
             bg=PALETTE["bg_card"],
-            fg=PALETTE["text_muted"],
+            fg=PALETTE["fg_muted"],
             font=("Sans", 9),
         ).pack(anchor="w", pady=2)
 
@@ -1510,22 +1524,52 @@ class heroicToSteamApp:
         link_lbl.bind("<Button-1>", lambda _e: webbrowser.open(SGDB_API_KEY_URL))
         ToolTip(link_lbl, "Open the SteamGridDB API key page in your default browser.")
 
+        self.api_edit_status_lbl = tk.Label(
+            api_card,
+            text="Edit disabled",
+            bg=PALETTE["bg_card"],
+            fg=PALETTE["green_hover"],
+            font=("Sans", 9),
+        )
+        self.api_edit_status_lbl.pack(side="left", pady=2)
+
         key_row = tk.Frame(api_card, bg=PALETTE["bg_card"])
         key_row.pack(fill="x", pady=6)
 
         self.api_entry = tk.Entry(
-        key_row,
-        textvariable=self.sgdb_api_key_var,
-        bg=PALETTE["bg_main"],
-        fg=PALETTE["text_main"],
-        insertbackground=PALETTE["text_main"],
-        highlightbackground=PALETTE["border"],
-        highlightcolor=PALETTE["purple"],
-        highlightthickness=1,
-        relief="flat",
-        font=("Monospace", 10),
+            key_row,
+            textvariable=self.sgdb_api_key_var,
+            bg=PALETTE["bg_main"],
+            fg=PALETTE["fg_main"],
+            readonlybackground=PALETTE["bg_secondary"],
+            insertbackground=PALETTE["fg_main"],
+            highlightbackground=PALETTE["border"],
+            highlightcolor=PALETTE["purple"],
+            highlightthickness=1,
+            relief="flat",
+            font=("Monospace", 10),
+            show="*",
+            state="readonly",
         )
         self.api_entry.pack(side="left", fill="x", expand=True, padx=4, ipady=4)
+
+        self.api_visibility_btn = make_button(
+            key_row,
+            "Show",
+            self._toggle_sgdb_api_key_visibility,
+            variant="card",
+            tooltip="Show or hide the SteamGridDB API key.",
+        )
+        self.api_visibility_btn.pack(side="left", padx=2)
+
+        self.api_edit_btn = make_button(
+            key_row,
+            "Edit",
+            self._toggle_sgdb_api_key_edit,
+            variant="card",
+            tooltip="Switch the API key field between read-only and edit mode.",
+        )
+        self.api_edit_btn.pack(side="left", padx=2)
 
         make_button(
             key_row,
@@ -1557,7 +1601,7 @@ class heroicToSteamApp:
             arts_card,
             text="Artwork is saved in Steam's config/grid/ folder",
             bg=PALETTE["bg_card"],
-            fg=PALETTE["text_main"],
+            fg=PALETTE["fg_main"],
             font=("Sans", 11, "bold"),
         ).pack(anchor="w", pady=2)
 
@@ -1567,7 +1611,7 @@ class heroicToSteamApp:
             variable=self.sgdb_auto_download_var,
             command=self._persist_all,
             bg=PALETTE["bg_card"],
-            fg=PALETTE["text_main"],
+            fg=PALETTE["fg_main"],
             font_size=9,
             tooltip="When enabled, look up and download enabled artwork types for each newly added game.",
         ).pack(anchor="w", pady=1)
@@ -1578,7 +1622,7 @@ class heroicToSteamApp:
             variable=self.sgdb_portrait_var,
             command=self._persist_all,
             bg=PALETTE["bg_card"],
-            fg=PALETTE["text_main"],
+            fg=PALETTE["fg_main"],
             font_size=9,
             tooltip="The vertical cover shown in the main Steam library grid.",
         ).pack(anchor="w", pady=1)
@@ -1589,7 +1633,7 @@ class heroicToSteamApp:
             variable=self.sgdb_wide_var,
             command=self._persist_all,
             bg=PALETTE["bg_card"],
-            fg=PALETTE["text_main"],
+            fg=PALETTE["fg_main"],
             font_size=9,
             tooltip="The horizontal cover used in recent-game lists and featured sections.",
         ).pack(anchor="w", pady=1)
@@ -1600,7 +1644,7 @@ class heroicToSteamApp:
             variable=self.sgdb_hero_var,
             command=self._persist_all,
             bg=PALETTE["bg_card"],
-            fg=PALETTE["text_main"],
+            fg=PALETTE["fg_main"],
             font_size=9,
             tooltip="The background image shown at the top of a game's Steam page.",
         ).pack(anchor="w", pady=1)
@@ -1611,7 +1655,7 @@ class heroicToSteamApp:
             variable=self.sgdb_logo_var,
             command=self._persist_all,
             bg=PALETTE["bg_card"],
-            fg=PALETTE["text_main"],
+            fg=PALETTE["fg_main"],
             font_size=9,
             tooltip="The transparent game logo layered over the Steam header artwork.",
         ).pack(anchor="w", pady=1)
@@ -1622,7 +1666,7 @@ class heroicToSteamApp:
             variable=self.sgdb_icon_var,
             command=self._persist_all,
             bg=PALETTE["bg_card"],
-            fg=PALETTE["text_main"],
+            fg=PALETTE["fg_main"],
             font_size=9,
             tooltip="The icon shown in the Steam library sidebar and for shortcuts.",
         ).pack(anchor="w", pady=1)
@@ -1634,7 +1678,7 @@ class heroicToSteamApp:
             batch_row,
             "Download artwork for all games already in Steam",
             self.download_art_for_existing_steam_games,
-            variant="green",
+            variant="attention",
             tooltip= (
                 "\u26A0 ATTENTION \u26A0\n"
                 "Batch download artwork for every matching Heroic game already in the selected account's shortcuts.vdf.\n"
@@ -1656,7 +1700,7 @@ class heroicToSteamApp:
                 "Family Sharing games, demos, and tools may be missing."
             ),
             bg=PALETTE["bg_main"],
-            fg=PALETTE["text_muted"],
+            fg=PALETTE["fg_muted"],
             font=("Sans", 9),
             wraplength=760,
             justify="left",
@@ -1676,7 +1720,7 @@ class heroicToSteamApp:
             filter_bar,
             text="Search:",
             bg=PALETTE["bg_secondary"],
-            fg=PALETTE["text_main"],
+            fg=PALETTE["fg_main"],
             font=("Sans", 9, "bold"),
         ).pack(side="left", padx=(0, 4))
 
@@ -1684,8 +1728,8 @@ class heroicToSteamApp:
             filter_bar,
             textvariable=self.all_games_search_var,
             bg=PALETTE["bg_main"],
-            fg=PALETTE["text_main"],
-            insertbackground=PALETTE["text_main"],
+            fg=PALETTE["fg_main"],
+            insertbackground=PALETTE["fg_main"],
             highlightbackground=PALETTE["border"],
             highlightcolor=PALETTE["purple"],
             highlightthickness=1,
@@ -1700,7 +1744,7 @@ class heroicToSteamApp:
             filter_bar,
             text="Store:",
             bg=PALETTE["bg_secondary"],
-            fg=PALETTE["text_main"],
+            fg=PALETTE["fg_main"],
             font=("Sans", 9, "bold"),
         ).pack(side="left", padx=(10, 4))
 
@@ -1720,7 +1764,7 @@ class heroicToSteamApp:
             variable=self.all_games_show_tools_var,
             command=self._apply_all_games_filter,
             bg=PALETTE["bg_secondary"],
-            fg=PALETTE["text_main"],
+            fg=PALETTE["fg_main"],
             font_size=9,
             tooltip="Include or hide Proton versions, Steam Linux Runtime entries, and other support tools.",
         ).pack(side="left", padx=(10, 4))
@@ -1737,7 +1781,7 @@ class heroicToSteamApp:
             filter_bar,
             "Search Steam not installed",
             self.fetch_uninstalled_steam_games_api,
-            variant="ghost",
+            variant="card",
             tooltip=api_tooltip,
         ).pack(side="right", padx=(0, 6))
 
@@ -1753,7 +1797,7 @@ class heroicToSteamApp:
             filter_bar,
             text="",
             bg=PALETTE["bg_secondary"],
-            fg=PALETTE["text_muted"],
+            fg=PALETTE["fg_muted"],
             font=("Sans", 9),
         )
         self.all_games_count_lbl.pack(side="right", padx=10)
@@ -1810,7 +1854,7 @@ class heroicToSteamApp:
             card,
             text="Steam Web API settings",
             bg=PALETTE["bg_secondary"],
-            fg=PALETTE["text_main"],
+            fg=PALETTE["fg_main"],
             font=("Sans", 11, "bold"),
             anchor="w",
         ).pack(fill="x")
@@ -1823,7 +1867,7 @@ class heroicToSteamApp:
                 "with restricted permissions (0600), and will not be shown in the main window."
             ),
             bg=PALETTE["bg_secondary"],
-            fg=PALETTE["text_muted"],
+            fg=PALETTE["fg_muted"],
             font=("Sans", 9),
             justify="left",
             anchor="w",
@@ -1853,8 +1897,8 @@ class heroicToSteamApp:
             textvariable=key_var,
             show="*",
             bg=PALETTE["bg_main"],
-            fg=PALETTE["text_main"],
-            insertbackground=PALETTE["text_main"],
+            fg=PALETTE["fg_main"],
+            insertbackground=PALETTE["fg_main"],
             highlightbackground=PALETTE["border"],
             highlightcolor=PALETTE["purple"],
             highlightthickness=1,
@@ -1911,7 +1955,7 @@ class heroicToSteamApp:
             card,
             text="Private Steam profiles or private game details may prevent the full library from being returned.",
             bg=PALETTE["bg_secondary"],
-            fg=PALETTE["text_muted"],
+            fg=PALETTE["fg_muted"],
             font=("Sans", 8),
             anchor="w",
         ).pack(fill="x", pady=(8, 0))
@@ -2160,7 +2204,7 @@ class heroicToSteamApp:
             header,
             text="Void V — Heroic → Steam Sync",
             bg=PALETTE["bg_main"],
-            fg=PALETTE["text_main"],
+            fg=PALETTE["fg_main"],
             font=("Sans", 13, "bold"),
         ).pack(anchor="w")
 
@@ -2168,7 +2212,7 @@ class heroicToSteamApp:
             header,
             text="Bridging the gap between Heroic and Steam vaults on Linux (MIT License)",
             bg=PALETTE["bg_main"],
-            fg=PALETTE["text_muted"],
+            fg=PALETTE["fg_muted"],
             font=("Sans", 9),
         ).pack(anchor="w", pady=(2, 0))
 
@@ -2204,7 +2248,7 @@ class heroicToSteamApp:
             win,
             wrap="word",
             bg=PALETTE["bg_card"] if "bg_card" in PALETTE else PALETTE["bg_main"],
-            fg=PALETTE["text_main"],
+            fg=PALETTE["fg_main"],
             font=("Sans", 10),
             relief="flat",
             padx=14,
@@ -2358,6 +2402,22 @@ class heroicToSteamApp:
         rows.sort(key=lambda r: r[0].lower())
         return rows
 
+    def _toggle_sgdb_api_key_visibility(self):
+        """Show or mask the SteamGridDB API key without changing other fields."""
+        visible = self.api_entry.cget("show") == "*"
+        self.api_entry.configure(show="" if visible else "*")
+        self.api_visibility_btn.configure(text="Hide" if visible else "Show")
+
+    def _toggle_sgdb_api_key_edit(self):
+        """Toggle editability of only the SteamGridDB API key field."""
+        editing = self.api_entry.cget("state") == "readonly"
+        self.api_entry.configure(state="normal" if editing else "readonly")
+        self.api_edit_btn.configure(text="Ready" if editing else "Edit")
+        self.api_edit_status_lbl.configure(
+            text="Edit on" if editing else "Edit disabled",
+            fg=PALETTE["fg_warning"] if editing else PALETTE["green_hover"],
+        )
+    ''
     def on_save_sgdb_settings(self):
         """Save the SteamGridDB API key and artwork options."""
         self._persist_all()
@@ -2533,7 +2593,7 @@ class heroicToSteamApp:
             self.custom_patterns_frame,
             text="Custom rules created from pending games:",
             bg=PALETTE["bg_card"],
-            fg=PALETTE["text_muted"],
+            fg=PALETTE["fg_muted"],
             font=("Sans", 8, "bold"),
         ).pack(anchor="w", pady=2)
 
@@ -2607,6 +2667,10 @@ class heroicToSteamApp:
         """Update the selected-game count in the footer."""
         count = sum(1 for var in self.game_vars.values() if var.get())
         self.info_footer.config(text=f"{count} selected of {len(self.displayed_games)} shown")
+        set_button_enabled(
+            self.download_for_existing_btn,
+            bool(self.only_not_in_steam_var.get() == False ) and count > 0,
+        )
 
     def refresh_steam_status(self) -> bool:
         """Check for Steam processes and enable or block syncing based on the setting."""
@@ -2618,14 +2682,14 @@ class heroicToSteamApp:
                 self.status_badge.config(
                     text="● Steam running (sync allowed)",
                     bg=PALETTE["attention"],
-                    fg=PALETTE["on_accent"],
+                    fg=PALETTE["on_warning"],
                 )
                 set_button_enabled(self.sync_btn, bool(self.displayed_games))
             else:
                 self.status_badge.config(
                     text="● Steam running (sync blocked)",
                     bg=PALETTE["danger"],
-                    fg=PALETTE["danger_fg"],
+                    fg=PALETTE["on_warning"],
                 )
                 set_button_enabled(self.sync_btn, False)
             return True
@@ -2654,6 +2718,7 @@ class heroicToSteamApp:
         self.displayed_games.clear()
         self.filtered_games.clear()
         self.already_synced.clear()
+        self._update_selected_count()
         self.refresh_all_games_tab()
 
         if not self.heroic_dir:
@@ -2765,7 +2830,7 @@ class heroicToSteamApp:
                 self.games_frame,
                 text="No games match the current filters.",
                 bg=PALETTE["bg_main"],
-                fg=PALETTE["text_muted"],
+                fg=PALETTE["fg_muted"],
                 font=("Sans", 10),
                 pady=16,
             ).pack(anchor="w", padx=8)
@@ -2788,13 +2853,8 @@ class heroicToSteamApp:
                     variable=var,
                     command=self._update_selected_count,
                     bg=PALETTE["bg_main"],
-                    fg=PALETTE["text_muted"] if in_steam else PALETTE["text_main"],
-                    font_size=9,
-                    tooltip=(
-                        f"Steam shortcut launch details: {game['launch_uri']}"
-                        if game.get("is_steam_shortcut")
-                        else f"Heroic launch URI: {game['launch_uri']}"
-                    ),
+                    fg=PALETTE["fg_muted"] if in_steam else PALETTE["fg_main"],
+                    font_size=9
                 )
                 cb.pack(fill="x", padx=6, pady=1)
 
@@ -2821,7 +2881,7 @@ class heroicToSteamApp:
                 self.junk_list_frame,
                 text="No pending games are available to add as filters.",
                 bg=PALETTE["bg_main"],
-                fg=PALETTE["text_muted"],
+                fg=PALETTE[""],
                 font=("Sans", 9),
                 pady=10,
             ).pack(anchor="w", padx=6)
@@ -2836,7 +2896,7 @@ class heroicToSteamApp:
                 text=f"{game['title']} [{game['store']}]",
                 variable=var,
                 bg=PALETTE["bg_main"],
-                fg=PALETTE["text_main"],
+                fg=PALETTE["fg_main"],
                 font_size=9,
                 tooltip=f"Select '{game['title']}' to create a custom JUNK_PATTERNS filter.",
             )
