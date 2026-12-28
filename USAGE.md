@@ -136,6 +136,7 @@ If **Void V** does not appear in your menu or fails to open when clicked:
 6. **Download artwork for all existing games:** the **SteamGridDB** tab also has **Download artwork for all games already in Steam**, which runs the batch download for shortcuts with a title and AppID in the selected account's `shortcuts.vdf`. Use the Sync-tab action above when you only want a few.
 7. **Restore if needed:** use the **Restore** action to revert `shortcuts.vdf` from its `.bak` backup.
 8. **Browse all games:** open the **All Games** tab to cross-reference locally installed titles with cached Steam account data (`cache/steam_owned_cache.json`).
+9. **Find free-to-keep offers:** open **Free to Keep** and click **Refresh offers** to manually load active GamerPower game offers for Epic, GOG, Amazon/Luna, and Steam. Use **Open** to visit an offer's claim link, then mark it **[Claimed]** or **[Skip]**. Skipped offers return after seven days; the status filters can show or hide Pending, Claimed, and Skip entries.
 
 ---
 
@@ -186,6 +187,8 @@ python3 void-v.py --restore
 
 * **Steam Web API key:** `~/.config/heroic-to-steam/api_config.json` (`0600`)
 * **Owned games cache:** `cache/steam_owned_cache.json`
+* **Free-to-keep feed cache:** `cache/f2k_feed_cache.json`
+* **Free-to-keep status:** `cache/claimed_list.json` and `cache/skipped_cooldown.json`
 * **Backup files:** `*.bak` alongside `shortcuts.vdf` (ignored by Git)
 * **Local filter preferences:** `heroic_to_steam_filters.json` (ignored by Git)
 

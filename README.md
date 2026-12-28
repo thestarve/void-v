@@ -4,6 +4,8 @@
 
 It also includes automatic `shortcuts.vdf` backups, customizable `JUNK_PATTERNS` filters, and a unified **All Games** tab (including uninstalled Steam account titles via manual Steam Web API lookup with local caching).
 
+The **Free to Keep** tab manually loads active free game offers from GamerPower, filtered to Epic, GOG, Amazon/Luna, and Steam. Claimed offers and seven-day skips are stored locally.
+
 For detailed usage instructions and CLI/GUI workflows, see [`USAGE.md`](USAGE.md).
 
 ## Key Features
@@ -14,6 +16,7 @@ For detailed usage instructions and CLI/GUI workflows, see [`USAGE.md`](USAGE.md
 * **Filters & customization:** toggle built-in filter patterns, add custom rules, filter by store (`Epic`, `GOG`, `Amazon`, `Heroic-Sideload`, `Steam shortcut`), and save/reset local preferences.
 * **SteamGridDB (optional & safe):** download artwork (cover, banner, hero, and logo) when syncing or explicitly for selected existing shortcuts—designed to protect existing manual artwork from being overwritten.
 * **All Games tab & Steam Web API:** cross-references locally installed titles with your Steam account via a manual trigger, caches results locally in `cache/steam_owned_cache.json`, and avoids duplicating already installed games (`appmanifest_*.acf`).
+* **Free to Keep:** browse supported GamerPower offers, open the claim link, and track claimed or skipped games using local JSON files.
 
 ## Security & Privacy
 

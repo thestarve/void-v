@@ -2,6 +2,7 @@
 """GUI and CLI for syncing Heroic Launcher libraries with Steam."""
 
 import argparse
+import http.client
 import io
 import json
 import os
@@ -50,7 +51,7 @@ PALETTE = {
     "purple": "#9500FF",            # Primary purple
     "purple_hover": "#AD33FF",      # Purple hover state
     "green": "#00D68F",             # Primary green
-    "green_hover": "#33E0A5",       # Green hover state
+    "green_hover": "#22F17C",       # Green hover state
     "border": "#3F3F46",            # Borders
     "danger": "#E41212",            # Danger / Warning
     "attention": "#FA5615",         # Attention / Warning
@@ -97,6 +98,141 @@ BLOCKED_APP_NAMES = {
 FILTER_CONFIG_PATH = Path(__file__).resolve().parent / "heroic_to_steam_filters.json"
 SGDB_BASE_URL = "https://www.steamgriddb.com/api/v2"
 SGDB_API_KEY_URL = "https://www.steamgriddb.com/profile/preferences/api"
+F2K_API_URL = "https://www.gamerpower.com/api/giveaways?type=game"
+F2K_SKIP_COOLDOWN_SECONDS = 7 * 86400
+
+
+def normalize_f2k_store(platforms: str) -> str:
+    """Map GamerPower platform labels to the supported storefront names."""
+    value = str(platforms or "").casefold()
+    if any(token in value for token in ("amazon", "prime gaming", "primegaming", "luna")):
+        return "Luna"
+    if "epic" in value:
+        return "Epic"
+    if "gog" in value:
+        return "GOG"
+    if "steam" in value:
+        return "Steam"
+    return ""
+
+
+def normalize_f2k_offer(raw: dict) -> Optional[Dict[str, str]]:
+    """Normalize a GamerPower offer, dropping unsupported or incomplete entries."""
+    if not isinstance(raw, dict):
+        return None
+    offer_type = str(raw.get("type", "")).strip()
+    if offer_type and offer_type.casefold() != "game":
+        return None
+    status = str(raw.get("status", "")).strip()
+    if status and status.casefold() != "active":
+        return None
+
+    title = str(raw.get("title", "")).strip()
+    store = normalize_f2k_store(raw.get("platforms") or raw.get("store") or "")
+    if not title or not store:
+        return None
+
+    url = ""
+    for candidate in (
+        raw.get("url"),
+        raw.get("open_giveaway_url"),
+        raw.get("open_giveaway"),
+        raw.get("gamerpower_url"),
+    ):
+        parsed = urllib.parse.urlparse(str(candidate or "").strip())
+        if parsed.scheme in ("http", "https") and parsed.netloc:
+            url = parsed.geturl()
+            break
+    if not url:
+        return None
+
+    raw_id = raw.get("id")
+    item_id = str(raw_id).strip() if raw_id is not None else ""
+    if not item_id:
+        item_id = re.sub(r"\s+", " ", title.casefold()).strip()
+    key = f"{store.casefold()}:{item_id}"
+    return {
+        "id": item_id,
+        "key": key,
+        "title": title,
+        "store": store,
+        "url": url,
+    }
+
+
+def sort_f2k_offers(offers: List[Dict[str, str]]) -> List[Dict[str, str]]:
+    """Return offers sorted alphabetically by store and then title."""
+    return sorted(offers, key=lambda offer: (offer["store"].casefold(), offer["title"].casefold()))
+
+
+def write_json_atomically(path: Path, payload: dict) -> None:
+    """Persist a JSON object by replacing its destination atomically."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(dir=str(path.parent), prefix=f".{path.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            json.dump(payload, stream, ensure_ascii=False, indent=2)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(tmp_name, path)
+    except (OSError, TypeError, ValueError):
+        try:
+            os.unlink(tmp_name)
+        except FileNotFoundError:
+            pass
+        raise
+    try:
+        os.chmod(path, stat.S_IRUSR | stat.S_IWUSR)
+    except OSError:
+        pass
+
+
+def load_f2k_tracking_json(
+    path: Path,
+    now_ts: float,
+    expire_after_seconds: Optional[int] = None,
+) -> Dict[str, dict]:
+    """Read one tracking file, initialize invalid data, and optionally expire entries."""
+    if not path.is_file():
+        write_json_atomically(path, {})
+        return {}
+
+    malformed = False
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        payload = {}
+        malformed = True
+
+    is_mapping = isinstance(payload, dict)
+    if not is_mapping:
+        payload = {}
+
+    cleaned: Dict[str, dict] = {}
+    changed = malformed or not is_mapping
+    for key, item in payload.items():
+        if not isinstance(key, str) or not isinstance(item, dict):
+            changed = True
+            continue
+        title = str(item.get("title", "")).strip()
+        store = normalize_f2k_store(item.get("store", ""))
+        stamped_at = item.get("stamped_at")
+        if (
+            not title
+            or not store
+            or isinstance(stamped_at, bool)
+            or not isinstance(stamped_at, (int, float))
+        ):
+            changed = True
+            continue
+        if expire_after_seconds is not None and now_ts > stamped_at + expire_after_seconds:
+            changed = True
+            continue
+        cleaned[key] = {"title": title, "store": store, "stamped_at": stamped_at}
+
+    if changed or payload != cleaned:
+        write_json_atomically(path, cleaned)
+    return cleaned
 
 
 # ==================== TOOLTIPS & VISUAL COMPONENTS ====================
@@ -375,7 +511,7 @@ def test_sgdb_api_key(api_key: str) -> Tuple[bool, str]:
 
 def _clean_search_title(title: str) -> str:
     """Remove bracketed metadata and normalize whitespace to improve search results."""
-    cleaned = re.sub(r"\s*[\(\[\{].*?[\)\]\}]\s*", " ", title or "")
+    cleaned = re.sub(r"\s*[\(\[\{].*?[\)\]\}\s*", " ", title or "")
     cleaned = re.sub(r"\s+", " ", cleaned).strip()
     return cleaned or title.strip()
 
@@ -1193,21 +1329,24 @@ class heroicToSteamApp:
         self.log_box.pack(side="left", fill="both", expand=True)
         log_scrollbar.pack(side="right", fill="y")
 
-        # 3. Main tabs (Sync / SteamGridDB / All Games)
+        # 3. Main tabs
         notebook = ttk.Notebook(self.root, style="Dark.TNotebook")
         notebook.pack(side="top", fill="both", expand=True)
 
         tab_sync = tk.Frame(notebook, bg=PALETTE["bg_main"])
         tab_sgdb = tk.Frame(notebook, bg=PALETTE["bg_main"])
         tab_all_games = tk.Frame(notebook, bg=PALETTE["bg_main"])
+        tab_free_to_keep = tk.Frame(notebook, bg=PALETTE["bg_main"])
 
         notebook.add(tab_sync, text="Sync")
         notebook.add(tab_sgdb, text="SteamGridDB")
         notebook.add(tab_all_games, text="All Games")
+        notebook.add(tab_free_to_keep, text="Free to Keep")
 
         self._build_sync_tab(tab_sync)
         self._build_sgdb_tab(tab_sgdb)
         self._build_all_games_tab(tab_all_games)
+        self._build_free_to_keep_tab(tab_free_to_keep)
 
     def _build_sync_tab(self, parent: tk.Frame):
         """Build filters, game selection, and actions for the Sync tab."""
@@ -1877,6 +2016,388 @@ class heroicToSteamApp:
 
         self.refresh_all_games_tab()
 
+    def _build_free_to_keep_tab(self, parent: tk.Frame) -> None:
+        """Build the GamerPower feed, status filters, and action list."""
+        cache_dir = Path(__file__).resolve().parent / "cache"
+        self._f2k_cache_path = cache_dir / "f2k_feed_cache.json"
+        self._f2k_claimed_path = cache_dir / "claimed_list.json"
+        self._f2k_skipped_path = cache_dir / "skipped_cooldown.json"
+        self._f2k_offers: List[Dict[str, str]] = []
+        self._f2k_claimed: Dict[str, dict] = {}
+        self._f2k_skipped: Dict[str, dict] = {}
+        self._f2k_row_widgets: Dict[str, tk.Widget] = {}
+        self._f2k_refresh_in_progress = False
+        self._f2k_updated_at = ""
+
+        description = tk.Label(
+            parent,
+            text="Current free-to-keep game offers from Epic, GOG, Amazon/Luna, and Steam.",
+            bg=PALETTE["bg_main"],
+            fg=PALETTE["fg_muted"],
+            font=("Sans", 9),
+            anchor="w",
+        )
+        description.pack(fill="x", padx=14, pady=(8, 3))
+
+        toolbar = self._make_bordered_frame(parent, bg=PALETTE["bg_secondary"], padx=10, pady=7)
+        toolbar.pack(fill="x", padx=14, pady=(2, 5))
+
+        self._f2k_refresh_btn = make_button(
+            toolbar,
+            "Refresh offers",
+            self._refresh_free_to_keep,
+            variant="purple",
+            tooltip="Manually fetch the latest free-to-keep offers from GamerPower.",
+        )
+        self._f2k_refresh_btn.pack(side="left", padx=(0, 10))
+        self._f2k_updated_lbl = tk.Label(
+            toolbar,
+            text="Last update: Not available",
+            bg=PALETTE["bg_secondary"],
+            fg=PALETTE["fg_muted"],
+            font=("Sans", 9),
+        )
+        self._f2k_updated_lbl.pack(side="left", fill="x", expand=True)
+        self._f2k_count_lbl = tk.Label(
+            toolbar,
+            text="",
+            bg=PALETTE["bg_secondary"],
+            fg=PALETTE["fg_muted"],
+            font=("Sans", 9),
+        )
+        self._f2k_count_lbl.pack(side="right", padx=(8, 0))
+        self._f2k_notice_lbl = tk.Label(
+            parent,
+            text="Click Refresh offers to load current offers.",
+            bg=PALETTE["bg_main"],
+            fg=PALETTE["fg_muted"],
+            font=("Sans", 9),
+            anchor="w",
+            justify="left",
+        )
+        self._f2k_notice_lbl.pack(fill="x", padx=16, pady=(0, 3))
+
+        filters = self._make_bordered_frame(parent, bg=PALETTE["bg_secondary"], padx=10, pady=5)
+        filters.pack(fill="x", padx=14, pady=(0, 5))
+        tk.Label(
+            filters,
+            text="Show:",
+            bg=PALETTE["bg_secondary"],
+            fg=PALETTE["fg_main"],
+            font=("Sans", 9, "bold"),
+        ).pack(side="left", padx=(0, 8))
+
+        self._f2k_filter_vars: Dict[str, tk.BooleanVar] = {}
+        for label, selected in (("Pending", True), ("Claimed", False), ("Skip", False)):
+            var = tk.BooleanVar(value=selected)
+            self._f2k_filter_vars[label] = var
+            make_checkbox(
+                filters,
+                text=f"{label}",
+                variable=var,
+                command=self._render_f2k_offers,
+                bg=PALETTE["bg_secondary"],
+                fg=PALETTE["fg_main"],
+                font_size=9,
+            ).pack(side="left", padx=(0, 10))
+
+        _canvas, self._f2k_list_frame = self._make_scrollable_list(parent, height=250)
+        try:
+            self._reload_f2k_tracking()
+        except OSError as exc:
+            self.log(f"[Free to Keep] Could not initialize tracking files: {exc}")
+        self._f2k_offers, self._f2k_updated_at, cache_error = self._read_f2k_cache()
+        if cache_error:
+            self.log(f"[Free to Keep] {cache_error}")
+        self._set_f2k_updated_label(self._f2k_updated_at)
+        if self._f2k_offers:
+            self._f2k_notice_lbl.configure(text="Showing the locally cached offers.")
+        self._render_f2k_offers()
+
+    def _reload_f2k_tracking(self) -> None:
+        """Load both status files once and expire only old Skip entries."""
+        now_ts = datetime.now(timezone.utc).timestamp()
+        self._f2k_claimed = load_f2k_tracking_json(self._f2k_claimed_path, now_ts)
+        self._f2k_skipped = load_f2k_tracking_json(
+            self._f2k_skipped_path,
+            now_ts,
+            expire_after_seconds=F2K_SKIP_COOLDOWN_SECONDS,
+        )
+
+    def _read_f2k_cache(self) -> Tuple[List[Dict[str, str]], str, str]:
+        """Return normalized cached offers, their timestamp, and any cache warning."""
+        if not self._f2k_cache_path.is_file():
+            return [], "", ""
+        try:
+            payload = json.loads(self._f2k_cache_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError, UnicodeDecodeError) as exc:
+            return [], "", f"Could not read the local feed cache: {exc}"
+        if not isinstance(payload, dict) or not isinstance(payload.get("offers"), list):
+            return [], "", "The local feed cache has an invalid format."
+
+        offers: Dict[str, Dict[str, str]] = {}
+        for raw in payload["offers"]:
+            offer = normalize_f2k_offer(raw)
+            if offer:
+                offers[offer["key"]] = offer
+        updated_at = str(payload.get("updated_at", "")).strip()
+        return sort_f2k_offers(list(offers.values())), updated_at, ""
+
+    def _save_f2k_cache(self, offers: List[Dict[str, str]], updated_at: str) -> None:
+        write_json_atomically(
+            self._f2k_cache_path,
+            {"version": 1, "updated_at": updated_at, "offers": offers},
+        )
+
+    def _set_f2k_updated_label(self, updated_at: str) -> None:
+        if not updated_at:
+            self._f2k_updated_lbl.configure(text="Last update: Not available")
+            return
+        try:
+            parsed = datetime.fromisoformat(updated_at.replace("Z", "+00:00"))
+            if parsed.tzinfo is None:
+                parsed = parsed.replace(tzinfo=timezone.utc)
+            display_time = parsed.astimezone().strftime("%Y-%m-%d %H:%M")
+        except ValueError:
+            display_time = updated_at
+        self._f2k_updated_lbl.configure(text=f"Last update: {display_time}")
+
+    def _refresh_free_to_keep(self) -> None:
+        """Fetch the feed on a worker thread and update Tk only via root.after."""
+        if self._f2k_refresh_in_progress:
+            return
+        try:
+            self._reload_f2k_tracking()
+        except OSError as exc:
+            self.log(f"[Free to Keep] Could not load tracking files: {exc}")
+            messagebox.showerror("Free to Keep", f"Could not load local tracking files:\n{exc}")
+            return
+
+        self._f2k_refresh_in_progress = True
+        set_button_enabled(self._f2k_refresh_btn, False)
+        self._f2k_notice_lbl.configure(text="Refreshing offers...")
+
+        def fetch_in_background() -> None:
+            try:
+                request = urllib.request.Request(
+                    F2K_API_URL,
+                    headers={"User-Agent": "VoidV-HeroicToSteam/1.0", "Accept": "application/json"},
+                )
+                with urllib.request.urlopen(request, timeout=12.0) as response:
+                    payload = json.loads(response.read().decode("utf-8"))
+                if not isinstance(payload, list):
+                    raise ValueError("GamerPower returned an unexpected response format.")
+
+                unique_offers: Dict[str, Dict[str, str]] = {}
+                for raw in payload:
+                    offer = normalize_f2k_offer(raw)
+                    if offer:
+                        unique_offers[offer["key"]] = offer
+                offers = sort_f2k_offers(list(unique_offers.values()))
+                updated_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+                cache_warning = ""
+                try:
+                    self._save_f2k_cache(offers, updated_at)
+                except OSError as exc:
+                    cache_warning = f"Offers were fetched, but the cache could not be saved: {exc}"
+                result = (offers, updated_at, False, "", cache_warning)
+            except (
+                urllib.error.URLError,
+                TimeoutError,
+                OSError,
+                UnicodeDecodeError,
+                json.JSONDecodeError,
+                ValueError,
+                http.client.HTTPException,
+            ) as exc:
+                cached_offers, cached_updated_at, cache_error = self._read_f2k_cache()
+                result = (cached_offers, cached_updated_at, True, str(exc), cache_error)
+
+            try:
+                self.root.after(0, lambda result=result: self._finish_f2k_refresh(*result))
+            except tk.TclError:
+                return
+
+        threading.Thread(
+            target=fetch_in_background,
+            name="free-to-keep-refresh",
+            daemon=True,
+        ).start()
+
+    def _finish_f2k_refresh(
+        self,
+        offers: List[Dict[str, str]],
+        updated_at: str,
+        used_cache: bool,
+        error: str,
+        cache_warning: str,
+    ) -> None:
+        """Apply a completed feed refresh on the Tk main thread."""
+        self._f2k_refresh_in_progress = False
+        set_button_enabled(self._f2k_refresh_btn, True)
+        self._f2k_offers = offers
+        self._f2k_updated_at = updated_at
+        self._set_f2k_updated_label(updated_at)
+        self._render_f2k_offers()
+
+        if error:
+            if updated_at:
+                status = f"Refresh failed; showing cached offers. {error}"
+            else:
+                status = f"Refresh failed and no valid cache is available. {error}"
+            self._f2k_notice_lbl.configure(text=status, fg=PALETTE["fg_warning"])
+            self.log(f"[Free to Keep] {status}")
+        elif cache_warning:
+            self._f2k_notice_lbl.configure(text=cache_warning, fg=PALETTE["fg_warning"])
+            self.log(f"[Free to Keep] {cache_warning}")
+        else:
+            source = "cached" if used_cache else "updated"
+            status = f"Feed {source}: {len(offers)} supported offer(s)."
+            self._f2k_notice_lbl.configure(text=status, fg=PALETTE["fg_muted"])
+            self.log(f"[Free to Keep] {status}")
+
+    def _f2k_offer_status(self, offer: Dict[str, str]) -> str:
+        key = offer["key"]
+        if key in self._f2k_claimed:
+            return "Claimed"
+        if key in self._f2k_skipped:
+            return "Skip"
+        return "Pending"
+
+    def _render_f2k_offers(self) -> None:
+        """Render in-memory offers and statuses without reading files or making requests."""
+        if not hasattr(self, "_f2k_list_frame"):
+            return
+        for child in self._f2k_list_frame.winfo_children():
+            child.destroy()
+        self._f2k_row_widgets.clear()
+
+        visible_count = 0
+        for offer in self._f2k_offers:
+            key = offer["key"]
+            status = self._f2k_offer_status(offer)
+            if not self._f2k_filter_vars[status].get():
+                continue
+            visible_count += 1
+
+            row = self._make_bordered_frame(
+                self._f2k_list_frame,
+                bg=PALETTE["bg_secondary"],
+                padx=8,
+                pady=5,
+            )
+            row.pack(fill="x", padx=5, pady=3)
+            row.grid_columnconfigure(1, weight=1)
+
+            tk.Label(
+                row,
+                text=offer["store"],
+                width=8,
+                anchor="w",
+                bg=PALETTE["bg_secondary"],
+                fg=PALETTE["purple_hover"],
+                font=("Sans", 9, "bold"),
+            ).grid(row=0, column=0, sticky="w", padx=(0, 8))
+
+            title_label = tk.Label(
+                row,
+                text=offer["title"],
+                anchor="w",
+                justify="left",
+                wraplength=420,
+                bg=PALETTE["bg_secondary"],
+                fg=PALETTE["fg_main"],
+                font=("Sans", 9),
+            )
+            title_label.grid(row=0, column=1, sticky="ew", padx=(0, 8))
+            row.bind(
+                "<Configure>",
+                lambda event, label=title_label: label.configure(
+                    wraplength=max(160, event.width - 420)
+                ),
+                add="+",
+            )
+
+            make_button(
+                row,
+                "Open",
+                lambda url=offer["url"]: self._open_f2k_offer(url),
+                variant="card",
+                tooltip="Open the GamerPower claim link in your browser.",
+            ).grid(row=0, column=2, padx=3)
+
+            status_colors = {
+                "Pending": PALETTE["fg_muted"],
+                "Claimed": PALETTE["on_green"],
+                "Skip": PALETTE["fg_main"],
+            }
+            tk.Label(
+                row,
+                text=f"{status}",
+                bg=PALETTE["bg_secondary"],
+                fg=status_colors[status],
+                font=("Sans", 9, "bold"),
+            ).grid(row=0, column=3, padx=5)
+
+            if status == "Pending":
+                make_button(
+                    row,
+                    "Claimed",
+                    lambda item=offer: self._mark_f2k_offer(item, "Claimed"),
+                    variant="green",
+                ).grid(row=0, column=4, padx=3)
+                make_button(
+                    row,
+                    "Skip",
+                    lambda item=offer: self._mark_f2k_offer(item, "Skip"),
+                    variant="purple",
+                ).grid(row=0, column=5, padx=(3, 0))
+
+            self._f2k_row_widgets[key] = row
+
+        self._f2k_count_lbl.configure(
+            text=f"Showing {visible_count} of {len(self._f2k_offers)} offers"
+        )
+
+    def _open_f2k_offer(self, url: str) -> None:
+        """Open an offer's claim URL only in response to a user click."""
+        try:
+            if not webbrowser.open(url):
+                raise webbrowser.Error("No browser accepted the URL.")
+        except (webbrowser.Error, OSError) as exc:
+            self.log(f"[Free to Keep] Could not open offer URL: {exc}")
+            messagebox.showwarning("Free to Keep", f"Could not open the offer URL:\n{exc}")
+
+    def _mark_f2k_offer(self, offer: Dict[str, str], status: str) -> None:
+        """Persist a user's status and remove only that offer's current row."""
+        path = self._f2k_claimed_path if status == "Claimed" else self._f2k_skipped_path
+        entries = dict(self._f2k_claimed if status == "Claimed" else self._f2k_skipped)
+        key = offer["key"]
+        entries[key] = {
+            "title": offer["title"],
+            "store": offer["store"],
+            "stamped_at": datetime.now(timezone.utc).timestamp(),
+        }
+        try:
+            write_json_atomically(path, entries)
+        except (OSError, TypeError, ValueError) as exc:
+            self.log(f"[Free to Keep] Could not save {status} status: {exc}")
+            messagebox.showerror("Free to Keep", f"Could not save the {status} status:\n{exc}")
+            return
+
+        if status == "Claimed":
+            self._f2k_claimed = entries
+        else:
+            self._f2k_skipped = entries
+
+        row = self._f2k_row_widgets.pop(key, None)
+        if row is not None and row.winfo_exists():
+            row.destroy()
+        self._f2k_count_lbl.configure(
+            text=f"Showing {len(self._f2k_row_widgets)} of {len(self._f2k_offers)} offers"
+        )
+        self.log(f"[Free to Keep] {status}: {offer['title']} ({offer['store']}).")
+
     def _prompt_steam_api_key_modal(self) -> str:
         """Open a modal to configure the Steam Web API key without exposing it in the main window."""
         result_holder = {"key": ""}
@@ -2281,12 +2802,15 @@ class heroicToSteamApp:
             "• Demos, tools, or client-only entries may differ from GetOwnedGames.\n\n"
             "Local Data Paths:\n"
             "• Steam Web API key: ~/.config/heroic-to-steam/api_config.json (0600)\n"
-            "• Owned games cache: cache/steam_owned_cache.json\n\n"
+            "• Owned games cache: cache/steam_owned_cache.json\n"
+            "• Free-to-keep cache and status: cache/f2k_feed_cache.json, "
+            "cache/claimed_list.json, and cache/skipped_cooldown.json\n\n"
             "About Void V:\n"
             "• Name & Identity: Void V — Heroic → Steam Sync, bridging the void between\n"
             "  Heroic Games Launcher and Steam vaults on Linux.\n"
             "• Stack & Scope: Python + Tkinter desktop tool with shortcuts.vdf management,\n"
-            "  local filter persistence, optional SteamGridDB artwork, and Steam Web API cache.\n"
+            "  local filter persistence, optional SteamGridDB artwork, Steam Web API cache,\n"
+            "  and manually refreshed GamerPower free-to-keep offers.\n"
             "• License: MIT License (see LICENSE in the repository root)."
         )
 
@@ -2874,7 +3398,7 @@ class heroicToSteamApp:
                 suffix = " (already in Steam)" if in_steam else ""
                 cb = make_checkbox(
                     self.games_frame,
-                    text=f"{game['title']}  [{game['store']}]{suffix}",
+                    text=f"{game['title']}  {game['store']}{suffix}",
                     variable=var,
                     command=self._update_selected_count,
                     bg=PALETTE["bg_main"],
@@ -2894,7 +3418,7 @@ class heroicToSteamApp:
 
         self.log(f"=== [--dry-run] Pending games (Steam ID {uid_str}) ===")
         for game in self.last_pending_candidates:
-            self.log(f"  [PENDING] {game['title']} ({game['store']}) -> {game['launch_uri']}")
+            self.log(f" PENDING: {game['title']} ({game['store']}) -> {game['launch_uri']}")
         self.log(f"Pending total: {len(self.last_pending_candidates)} | No files were changed.")
 
         for w in self.junk_list_frame.winfo_children():
@@ -2918,7 +3442,7 @@ class heroicToSteamApp:
             self.pending_for_junk_vars[key] = var
             cb = make_checkbox(
                 self.junk_list_frame,
-                text=f"{game['title']} [{game['store']}]",
+                text=f"{game['title']} {game['store']}",
                 variable=var,
                 bg=PALETTE["bg_main"],
                 fg=PALETTE["fg_main"],
