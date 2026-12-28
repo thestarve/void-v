@@ -17,9 +17,10 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
-from typing import List
 from datetime import datetime, timezone
-from pathlib import Path
+from bisect import bisect_right
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from tkinter import messagebox, ttk
 from typing import Callable, Dict, List, Optional, Tuple
 
@@ -329,6 +330,20 @@ def save_config(
 
 # ==================== STEAMGRIDDB CLIENT ====================
 
+_tls = threading.local()
+
+def _http():
+    session = getattr(_tls, "session", None)
+    if session is None:
+        session = _tls.session = requests.Session()
+    return session
+
+def _http():
+    session = getattr(_tls, "session", None)
+    if session is None:
+        session = _tls.session = requests.Session()
+    return session
+
 def _sgdb_headers(api_key: str) -> Dict[str, str]:
     """Build the authentication headers used by the SteamGridDB API."""
     return {
@@ -370,7 +385,7 @@ def _pick_image_url(endpoint_path: str, api_key: str, params: Optional[Dict[str,
     if requests is None:
         return None
     try:
-        resp = requests.get(
+        resp = _http().get(
             f"{SGDB_BASE_URL}{endpoint_path}",
             headers=_sgdb_headers(api_key),
             params=params or {},
@@ -395,7 +410,7 @@ def _save_image_from_url(url: str, target_base: Path) -> Optional[str]:
     if requests is None:
         return None
     try:
-        resp = requests.get(url, timeout=15)
+        resp = _http().get(url, timeout=15)
         if resp.status_code != 200 or not resp.content:
             return None
         content_type = (resp.headers.get("Content-Type") or "").lower()
@@ -446,9 +461,10 @@ def download_steamgriddb_art_for_game(
     game_id: Optional[int] = None
     matched_name: str = title
 
+    problems = []
     for query in dict.fromkeys(q for q in candidates if q):
         try:
-            resp = requests.get(
+            resp = _http().get( 
                 f"{SGDB_BASE_URL}/search/autocomplete/{requests.utils.quote(query)}",
                 headers=_sgdb_headers(api_key),
                 timeout=10,
@@ -459,10 +475,14 @@ def download_steamgriddb_art_for_game(
                     game_id = results[0].get("id")
                     matched_name = results[0].get("name", query)
                     break
-        except Exception:
-            continue
+            else:
+                problems.append(f"HTTP {resp.status_code}")
+        except Exception as exc:
+            problems.append(f"{type(exc).__name__}: {exc}")
 
     if game_id is None:
+        if problems:
+            return False, [], f"Search for '{title}' failed: {'; '.join(problems)}"
         return False, [], f"Game '{title}' was not found on SteamGridDB."
 
     if art_options.get("grid_portrait", True):
@@ -535,6 +555,32 @@ def download_steamgriddb_art_for_game(
 
 
 # ==================== BACKEND LOGIC ====================
+
+class ShortcutIndex:
+    def __init__(self, shortcuts: dict):
+        self.keys, self.starts, self.by_name = [], [], {}
+        parts, pos = [], 0
+        for key, sc in shortcuts.items():
+            if not isinstance(sc, dict):
+                continue
+            name = str(sc.get("AppName", sc.get("appname", ""))).strip().lower()
+            opts = str(sc.get("LaunchOptions", "")).strip().lower()
+            if name:
+                self.by_name.setdefault(name, len(self.keys))
+            self.keys.append(key)
+            self.starts.append(pos)
+            parts.append(opts)
+            pos += len(opts) + 1
+        self.blob = "\0".join(parts)
+
+    def find(self, title: str, uri: str):
+        """Key of the first shortcut matching the lowercase title or URI, or None."""
+        found = self.by_name.get(title)
+        at = self.blob.find(uri)
+        if at >= 0:
+            by_uri = bisect_right(self.starts, at) - 1
+            found = by_uri if found is None else min(found, by_uri)
+        return None if found is None else self.keys[found]
 
 def discover_heroic_dirs() -> List[Path]:
     """Return existing Heroic directories (native and Flatpak) without duplicates."""
@@ -1524,8 +1570,20 @@ class heroicToSteamApp:
         link_lbl.bind("<Button-1>", lambda _e: webbrowser.open(SGDB_API_KEY_URL))
         ToolTip(link_lbl, "Open the SteamGridDB API key page in your default browser.")
 
+        key_row = tk.Frame(api_card, bg=PALETTE["bg_card"])
+        key_row.pack(fill="x", pady=6)
+
+        self.api_edit_btn = make_button(
+            key_row,
+            "Edit",
+            self._toggle_sgdb_api_key_edit,
+            variant="card",
+            tooltip="Switch the API key field between read-only and edit mode.",
+        )
+        self.api_edit_btn.pack(side="left", padx=2)
+
         self.api_edit_status_lbl = tk.Label(
-            api_card,
+            key_row,
             text="Edit disabled",
             bg=PALETTE["bg_card"],
             fg=PALETTE["green_hover"],
@@ -1533,13 +1591,10 @@ class heroicToSteamApp:
         )
         self.api_edit_status_lbl.pack(side="left", pady=2)
 
-        key_row = tk.Frame(api_card, bg=PALETTE["bg_card"])
-        key_row.pack(fill="x", pady=6)
-
         self.api_entry = tk.Entry(
             key_row,
             textvariable=self.sgdb_api_key_var,
-            bg=PALETTE["bg_main"],
+            bg=PALETTE["danger"],
             fg=PALETTE["fg_main"],
             readonlybackground=PALETTE["bg_secondary"],
             insertbackground=PALETTE["fg_main"],
@@ -1561,15 +1616,6 @@ class heroicToSteamApp:
             tooltip="Show or hide the SteamGridDB API key.",
         )
         self.api_visibility_btn.pack(side="left", padx=2)
-
-        self.api_edit_btn = make_button(
-            key_row,
-            "Edit",
-            self._toggle_sgdb_api_key_edit,
-            variant="card",
-            tooltip="Switch the API key field between read-only and edit mode.",
-        )
-        self.api_edit_btn.pack(side="left", padx=2)
 
         make_button(
             key_row,
@@ -2415,7 +2461,8 @@ class heroicToSteamApp:
         self.api_edit_btn.configure(text="Ready" if editing else "Edit")
         self.api_edit_status_lbl.configure(
             text="Edit on" if editing else "Edit disabled",
-            fg=PALETTE["fg_warning"] if editing else PALETTE["green_hover"],
+            fg=PALETTE["on_warning"] if editing else PALETTE["green_hover"],
+            bg=PALETTE["attention"] if editing else PALETTE["bg_card"]
         )
     ''
     def on_save_sgdb_settings(self):
@@ -2434,7 +2481,7 @@ class heroicToSteamApp:
             messagebox.showwarning("SteamGridDB", msg)
 
     def _download_art_list(self, items: List[Tuple[str, int]], user_dir: Path) -> Dict[int, str]:
-        """Download artwork for a list of newly added games."""
+        """Download artwork for a list of games, several games at a time."""
         api_key = self.sgdb_api_key_var.get().strip()
         if not api_key:
             self.log("[SteamGridDB] Skipped: no API key is configured.")
@@ -2444,27 +2491,28 @@ class heroicToSteamApp:
             return {}
 
         grid_dir = user_dir / "config" / "grid"
-        opts = self._get_sgdb_options()
+        opts = self._get_sgdb_options()  # read Tk variables on the main thread
         ok_count = 0
         icon_paths: Dict[int, str] = {}
 
-        for title, signed_appid in items:
-            success, saved_files, detail = download_steamgriddb_art_for_game(
-                title=title,
-                signed_appid=signed_appid,
-                grid_dir=grid_dir,
-                api_key=api_key,
-                art_options=opts,
+        def fetch(item):
+            title, appid = item
+            return appid, download_steamgriddb_art_for_game(
+                title=title, signed_appid=appid, grid_dir=grid_dir,
+                api_key=api_key, art_options=opts,
             )
-            if success:
-                ok_count += 1
-                self.log(f"  [ART] {detail}")
-                for fname in saved_files:
-                    if "_icon." in fname:
-                        icon_paths[signed_appid] = str(grid_dir / fname)
-                        break
-            else:
-                self.log(f"  [ART WARNING] {detail}")
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            for appid, (success, saved_files, detail) in pool.map(fetch, items):
+                if success:
+                    ok_count += 1
+                    self.log(f"  [ART] {detail}")
+                    for fname in saved_files:
+                        if "_icon." in fname:
+                            icon_paths[appid] = str(grid_dir / fname)
+                            break
+                else:
+                    self.log(f"  [ART WARNING] {detail}")
 
         self.log(f"[SteamGridDB] Finished: artwork saved for {ok_count}/{len(items)} game(s) in {grid_dir}.")
         return icon_paths
@@ -2744,42 +2792,24 @@ class heroicToSteamApp:
         matched_heroic_titles = set()
         matched_heroic_uris = set()
         matched_shortcut_keys = set()
+        index = ShortcutIndex(shortcuts)
+        in_steam_keys = set()
         for game in games:
             uri = game["launch_uri"].lower()
-            in_steam = game["title"].lower() in existing_titles or any(uri in opt for opt in existing_opts)
+            title = game["title"].lower()
+            shortcut_key = index.find(title, uri)
+            in_steam = shortcut_key is not None
             if in_steam:
-                matched_heroic_titles.add(game["title"].lower())
+                matched_heroic_titles.add(title)
                 matched_heroic_uris.add(uri)
-                matching_shortcut = next(
-                    (
-                        (shortcut_key, shortcut)
-                        for shortcut_key, shortcut in shortcuts.items()
-                        if isinstance(shortcut, dict)
-                        and (
-                            str(shortcut.get("AppName", shortcut.get("appname", ""))).strip().lower()
-                            == game["title"].lower()
-                            or (
-                                uri
-                                and uri
-                                in str(shortcut.get("LaunchOptions", "")).strip().lower()
-                            )
-                        )
-                    ),
-                    None,
-                )
-                synced_game = dict(game)
-                if matching_shortcut:
-                    shortcut_key = matching_shortcut[0]
-                    matched_shortcut_keys.add(str(shortcut_key))
-                    synced_game["shortcut_key"] = str(shortcut_key)
-                self.already_synced.append(synced_game)
+                matched_shortcut_keys.add(str(shortcut_key))
+                self.already_synced.append({**game, "shortcut_key": str(shortcut_key)})
+                in_steam_keys.add(f"{game['runner']}:{game['app_name']}")
             else:
                 pending_all.append(game)
 
             store_ok = selected_store == "All" or game["store"] == selected_store
-            steam_ok = (not only_not_in_steam) or (not in_steam)
-
-            if store_ok and steam_ok:
+            if store_ok and (not only_not_in_steam or not in_steam):
                 self.displayed_games.append(game)
 
         if not only_not_in_steam:
@@ -2837,12 +2867,7 @@ class heroicToSteamApp:
         else:
             for game in self.displayed_games:
                 key = f"{game['runner']}:{game['app_name']}"
-                uri = game["launch_uri"].lower()
-                in_steam = (
-                    game.get("is_steam_shortcut", False)
-                    or game["title"].lower() in existing_titles
-                    or any(uri in opt for opt in existing_opts)
-                )
+                in_steam = game.get("is_steam_shortcut", False) or key in in_steam_keys
                 var = tk.BooleanVar(value=not in_steam)
                 self.game_vars[key] = var
 
@@ -3007,13 +3032,17 @@ class heroicToSteamApp:
         if not user_dir:
             return
 
-        selected_games = [
-            g for g in self.displayed_games
-            if self.game_vars.get(f"{g['runner']}:{g['app_name']}", tk.BooleanVar(value=False)).get()
-        ]
-        to_add = [game for game in selected_games if not game.get("is_steam_shortcut")]
+        game_vars = self.game_vars
+        has_selection = False
+        to_add = []
+        for game in self.displayed_games:
+            var = game_vars.get(f"{game['runner']}:{game['app_name']}")
+            if var is not None and var.get():
+                has_selection = True
+                if not game.get("is_steam_shortcut"):
+                    to_add.append(game)
         if not to_add:
-            if selected_games:
+            if has_selection:
                 messagebox.showinfo(
                     "No pending Heroic games selected",
                     "Selected Steam shortcuts are already in Steam and cannot be added again. Use the artwork action to update their artwork.",
@@ -3029,22 +3058,31 @@ class heroicToSteamApp:
         data, existing_titles, existing_opts, max_index, _t2id = load_steam_shortcuts(user_dir)
         shortcuts = data.setdefault("shortcuts", {})
 
+        # "\0" never occurs in a URI, so "uri in blob" equals the old any() over every entry.
+        existing_blob = "\0".join(existing_opts)
+        added_blob = ""
+        start_dir = f'"{Path.home()}"'
+        exe_cmd = "xdg-open"
         added_items: List[Tuple[str, int]] = []
+        log_lines: List[str] = []
+
         for game in to_add:
             title = game["title"]
             uri = game["launch_uri"]
-            if title.lower() in existing_titles or any(uri.lower() in opt for opt in existing_opts):
+            title_key = title.lower()
+            if title_key in existing_titles:
+                continue
+            uri_key = uri.lower()
+            if uri_key in existing_blob or uri_key in added_blob:
                 continue
 
             max_index += 1
-            exe_cmd = "xdg-open"
             appid = generate_steam_appid(exe_cmd, title)
-
             shortcuts[str(max_index)] = {
                 "appid": appid,
                 "AppName": title,
                 "Exe": f'"{exe_cmd}"',
-                "StartDir": f'"{str(Path.home())}"',
+                "StartDir": start_dir,
                 "icon": "",
                 "ShortcutPath": "",
                 "LaunchOptions": uri,
@@ -3057,31 +3095,25 @@ class heroicToSteamApp:
                 "DevkitOverrideAppID": 0,
                 "LastPlayTime": 0,
                 "FlatpakAppID": "",
-                "tags": {
-                    "0": "Heroic",
-                    "1": game["store"],
-                },
+                "tags": {"0": "Heroic", "1": game["store"]},
             }
-            existing_titles.add(title.lower())
-            existing_opts.add(uri.lower())
+            existing_titles.add(title_key)
+            added_blob += "\0" + uri_key
             added_items.append((title, appid))
-            self.log(f"  [+] {title} ({game['store']}) -> {uri}")
+            log_lines.append(f"  [+] {title} ({game['store']}) -> {uri}")
 
         if not added_items:
             self.log("No new games were added; the selected games are already in Steam.")
             return
+        self.log("\n".join(log_lines))
 
         buf = io.BytesIO()
         vdf.binary_dump(data, buf)
         serialized = buf.getvalue()
 
         if shortcuts_path.exists():
-            # Keep a timestamped backup and a stable alias for quick restoration.
-            stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-            backup_path = config_dir / f"shortcuts.vdf.{stamp}.bak"
-            shutil.copy2(shortcuts_path, backup_path)
             shutil.copy2(shortcuts_path, config_dir / "shortcuts.vdf.bak")
-            self.log(f"[BACKUP] Saved as {backup_path.name}")
+            self.log("[BACKUP] Saved as shortcuts.vdf.bak")
 
         fd, tmp_name = tempfile.mkstemp(dir=str(config_dir), prefix=".shortcuts_", suffix=".tmp")
         try:
@@ -3103,9 +3135,8 @@ class heroicToSteamApp:
             self._update_shortcuts_icons(user_dir, icon_paths)
 
         messagebox.showinfo("Sync complete", f"Added {len(added_items)} game(s) to Steam successfully.")
+        # scan_libraries() already calls refresh_all_games_tab().
         self.scan_libraries()
-        self.refresh_all_games_tab()
-
 
 def parse_cli_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     """Parse command-line arguments and register the available examples."""
