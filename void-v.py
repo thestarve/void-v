@@ -8,9 +8,11 @@ import json
 import os
 import re
 import shutil
+import sqlite3
 import sys
 import tempfile
 import tkinter as tk
+import unicodedata
 import zlib
 import webbrowser
 import stat
@@ -90,12 +92,17 @@ DEFAULT_JUNK_ITEMS: List[Tuple[str, str, bool, str]] = [
     ("Benchmark Tool", r"\bbenchmark\s*tool\b", True, "Filters standalone benchmarking tools."),
     ("Demo", r"\bdemo\b", False, "Filters titles containing 'Demo'. Disabled by default so demos remain visible."),
 ]
+JUNK_PATTERNS = DEFAULT_JUNK_ITEMS
 
 BLOCKED_APP_NAMES = {
     "gog-redist",
 }
 
-FILTER_CONFIG_PATH = Path(__file__).resolve().parent / "heroic_to_steam_filters.json"
+APP_DIR = Path(__file__).resolve().parent
+FILTER_CONFIG_PATH = APP_DIR / "JUNK_PATTERNS.json"
+LEGACY_FILTER_CONFIG_PATH = APP_DIR / "heroic_to_steam_filters.json"
+CACHE_DIR = APP_DIR / "cache"
+DATABASE_PATH = CACHE_DIR / "void_v.db"
 SGDB_BASE_URL = "https://www.steamgriddb.com/api/v2"
 SGDB_API_KEY_URL = "https://www.steamgriddb.com/profile/preferences/api"
 F2K_API_URL = "https://www.gamerpower.com/api/giveaways?type=game"
@@ -128,7 +135,8 @@ def normalize_f2k_offer(raw: dict) -> Optional[Dict[str, str]]:
         return None
 
     title = str(raw.get("title", "")).strip()
-    store = normalize_f2k_store(raw.get("platforms") or raw.get("store") or "")
+    raw_store = str(raw.get("platforms") or raw.get("raw_store") or raw.get("store") or "")
+    store = normalize_f2k_store(raw_store)
     if not title or not store:
         return None
 
@@ -157,12 +165,216 @@ def normalize_f2k_offer(raw: dict) -> Optional[Dict[str, str]]:
         "title": title,
         "store": store,
         "url": url,
+        "raw_store": raw_store,
+        "type": offer_type or "game",
+        "worth": str(raw.get("worth", "") or ""),
+        "end_date": str(raw.get("end_date", "") or ""),
     }
 
 
 def sort_f2k_offers(offers: List[Dict[str, str]]) -> List[Dict[str, str]]:
     """Return offers sorted alphabetically by store and then title."""
-    return sorted(offers, key=lambda offer: (offer["store"].casefold(), offer["title"].casefold()))
+    return sorted(
+        offers,
+        key=lambda offer: (
+            offer["store"].casefold(),
+            normalize_title(offer["title"]),
+        ),
+    )
+
+
+def normalize_title(title: object) -> str:
+    """Create a case- and accent-insensitive title key for local lookups."""
+    value = unicodedata.normalize("NFKD", str(title or ""))
+    return "".join(char for char in value if not unicodedata.combining(char)).casefold().strip()
+
+
+def init_db(
+    db_path: Optional[Path] = None,
+    cache_dir: Optional[Path] = None,
+) -> sqlite3.Connection:
+    """Create the local SQLite schema and migrate legacy Free to Keep status files."""
+    target = db_path or DATABASE_PATH
+    source_cache = cache_dir or CACHE_DIR
+    target.parent.mkdir(parents=True, exist_ok=True)
+    db_fd = os.open(target, os.O_CREAT | os.O_RDWR, stat.S_IRUSR | stat.S_IWUSR)
+    try:
+        os.fchmod(db_fd, stat.S_IRUSR | stat.S_IWUSR)
+    finally:
+        os.close(db_fd)
+    connection = sqlite3.connect(str(target))
+    connection.row_factory = sqlite3.Row
+    connection.execute("PRAGMA foreign_keys = ON")
+    connection.execute("PRAGMA journal_mode = WAL")
+    connection.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS app_meta (
+            key TEXT PRIMARY KEY,
+            value TEXT,
+            updated_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS steam_shortcuts (
+            steam_account_id TEXT NOT NULL,
+            app_id INTEGER,
+            app_name TEXT NOT NULL,
+            source_store TEXT NOT NULL DEFAULT '',
+            source_key TEXT NOT NULL,
+            exe_path TEXT NOT NULL DEFAULT '',
+            start_dir TEXT NOT NULL DEFAULT '',
+            launch_options TEXT NOT NULL DEFAULT '',
+            icon_path TEXT NOT NULL DEFAULT '',
+            shortcut_path TEXT NOT NULL DEFAULT '',
+            tags_json TEXT NOT NULL DEFAULT '[]',
+            is_selected INTEGER NOT NULL DEFAULT 0,
+            is_junk_filtered INTEGER NOT NULL DEFAULT 0,
+            dirty_status TEXT NOT NULL DEFAULT 'clean'
+                CHECK (dirty_status IN ('clean', 'insert', 'update', 'delete')),
+            vdf_mtime_seen REAL,
+            updated_at TEXT NOT NULL,
+            vdf_key TEXT NOT NULL DEFAULT '',
+            vdf_entry_json TEXT NOT NULL DEFAULT '{}',
+            UNIQUE (steam_account_id, source_key)
+        );
+        CREATE INDEX IF NOT EXISTS idx_steam_shortcuts_dirty
+            ON steam_shortcuts (dirty_status);
+        CREATE TABLE IF NOT EXISTS steam_owned_games (
+            steam_account_id TEXT NOT NULL,
+            app_id TEXT NOT NULL,
+            title TEXT NOT NULL,
+            normalized_title TEXT NOT NULL,
+            source_cache TEXT NOT NULL,
+            synced_at TEXT NOT NULL,
+            PRIMARY KEY (steam_account_id, app_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_steam_owned_normalized
+            ON steam_owned_games (steam_account_id, normalized_title);
+        CREATE TABLE IF NOT EXISTS discovered_games (
+            game_uid TEXT PRIMARY KEY,
+            title TEXT NOT NULL,
+            normalized_title TEXT NOT NULL,
+            store TEXT NOT NULL,
+            app_id TEXT NOT NULL DEFAULT '',
+            install_path TEXT NOT NULL DEFAULT '',
+            launch_uri TEXT NOT NULL DEFAULT '',
+            is_installed INTEGER NOT NULL DEFAULT 0,
+            is_junk INTEGER NOT NULL DEFAULT 0,
+            junk_reason TEXT NOT NULL DEFAULT '',
+            is_selected INTEGER NOT NULL DEFAULT 0,
+            last_seen_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_discovered_store_title
+            ON discovered_games (store, normalized_title);
+        CREATE TABLE IF NOT EXISTS f2k_offers (
+            item_key TEXT PRIMARY KEY,
+            external_id TEXT NOT NULL DEFAULT '',
+            title TEXT NOT NULL,
+            normalized_title TEXT NOT NULL,
+            store TEXT NOT NULL CHECK (store IN ('Epic', 'GOG', 'Luna', 'Steam')),
+            raw_store TEXT NOT NULL DEFAULT '',
+            offer_type TEXT NOT NULL DEFAULT '',
+            store_url TEXT NOT NULL,
+            worth TEXT NOT NULL DEFAULT '',
+            end_date TEXT NOT NULL DEFAULT '',
+            fetched_at TEXT NOT NULL,
+            is_active INTEGER NOT NULL DEFAULT 1
+        );
+        CREATE INDEX IF NOT EXISTS idx_f2k_store_title
+            ON f2k_offers (store, normalized_title);
+        CREATE TABLE IF NOT EXISTS f2k_state (
+            item_key TEXT PRIMARY KEY,
+            title TEXT NOT NULL,
+            store TEXT NOT NULL CHECK (store IN ('Epic', 'GOG', 'Luna', 'Steam')),
+            status TEXT NOT NULL CHECK (status IN ('claimed', 'skipped')),
+            stamped_at REAL NOT NULL,
+            expires_at REAL
+        );
+        CREATE INDEX IF NOT EXISTS idx_f2k_state_expires
+            ON f2k_state (expires_at);
+        CREATE TABLE IF NOT EXISTS sgdb_cache (
+            cache_key TEXT PRIMARY KEY,
+            game_title TEXT NOT NULL,
+            sgdb_game_id TEXT NOT NULL DEFAULT '',
+            asset_type TEXT NOT NULL DEFAULT '',
+            local_path TEXT NOT NULL DEFAULT '',
+            remote_url TEXT NOT NULL DEFAULT '',
+            fetched_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS action_log (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            level TEXT NOT NULL,
+            domain TEXT NOT NULL,
+            message TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
+        """
+    )
+    _migrate_legacy_f2k_state(connection, source_cache)
+    return connection
+
+
+def _migrate_legacy_f2k_state(connection: sqlite3.Connection, cache_dir: Path) -> None:
+    """Import old status JSON files once and remove them only after a valid import."""
+    marker = connection.execute(
+        "SELECT value FROM app_meta WHERE key = 'legacy_f2k_state_migrated'"
+    ).fetchone()
+    if marker:
+        return
+
+    migration_complete = True
+    for filename, status in (
+        ("claimed_list.json", "claimed"),
+        ("skipped_cooldown.json", "skipped"),
+    ):
+        path = cache_dir / filename
+        if not path.is_file():
+            continue
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(payload, dict):
+                raise ValueError("expected a JSON object")
+            with connection:
+                for item_key, item in payload.items():
+                    if not isinstance(item_key, str) or not isinstance(item, dict):
+                        continue
+                    title = str(item.get("title", "")).strip()
+                    store = normalize_f2k_store(item.get("store", ""))
+                    stamped = item.get("stamped_at")
+                    if (
+                        not title
+                        or store not in {"Epic", "GOG", "Luna", "Steam"}
+                        or isinstance(stamped, bool)
+                        or not isinstance(stamped, (int, float))
+                    ):
+                        continue
+                    expires = stamped + F2K_SKIP_COOLDOWN_SECONDS if status == "skipped" else None
+                    connection.execute(
+                        """
+                        INSERT OR IGNORE INTO f2k_state
+                            (item_key, title, store, status, stamped_at, expires_at)
+                        VALUES (?, ?, ?, ?, ?, ?)
+                        """,
+                        (item_key, title, store, status, float(stamped), expires),
+                    )
+            path.unlink()
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
+            migration_complete = False
+            now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+            with connection:
+                connection.execute(
+                    "INSERT INTO action_log (level, domain, message, created_at) VALUES (?, ?, ?, ?)",
+                    ("warning", "migration", f"Could not migrate {filename}: {exc}", now),
+                )
+
+    if migration_complete:
+        now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        with connection:
+            connection.execute(
+                """
+                INSERT OR REPLACE INTO app_meta (key, value, updated_at)
+                VALUES ('legacy_f2k_state_migrated', '1', ?)
+                """,
+                (now,),
+            )
 
 
 def write_json_atomically(path: Path, payload: dict) -> None:
@@ -185,54 +397,6 @@ def write_json_atomically(path: Path, payload: dict) -> None:
         os.chmod(path, stat.S_IRUSR | stat.S_IWUSR)
     except OSError:
         pass
-
-
-def load_f2k_tracking_json(
-    path: Path,
-    now_ts: float,
-    expire_after_seconds: Optional[int] = None,
-) -> Dict[str, dict]:
-    """Read one tracking file, initialize invalid data, and optionally expire entries."""
-    if not path.is_file():
-        write_json_atomically(path, {})
-        return {}
-
-    malformed = False
-    try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, UnicodeDecodeError):
-        payload = {}
-        malformed = True
-
-    is_mapping = isinstance(payload, dict)
-    if not is_mapping:
-        payload = {}
-
-    cleaned: Dict[str, dict] = {}
-    changed = malformed or not is_mapping
-    for key, item in payload.items():
-        if not isinstance(key, str) or not isinstance(item, dict):
-            changed = True
-            continue
-        title = str(item.get("title", "")).strip()
-        store = normalize_f2k_store(item.get("store", ""))
-        stamped_at = item.get("stamped_at")
-        if (
-            not title
-            or not store
-            or isinstance(stamped_at, bool)
-            or not isinstance(stamped_at, (int, float))
-        ):
-            changed = True
-            continue
-        if expire_after_seconds is not None and now_ts > stamped_at + expire_after_seconds:
-            changed = True
-            continue
-        cleaned[key] = {"title": title, "store": store, "stamped_at": stamped_at}
-
-    if changed or payload != cleaned:
-        write_json_atomically(path, cleaned)
-    return cleaned
 
 
 # ==================== TOOLTIPS & VISUAL COMPONENTS ====================
@@ -418,9 +582,12 @@ def load_config() -> Dict:
         "icon": True,
     }
 
-    if FILTER_CONFIG_PATH.exists():
+    config_path = FILTER_CONFIG_PATH
+    if not config_path.exists() and LEGACY_FILTER_CONFIG_PATH.exists():
+        config_path = LEGACY_FILTER_CONFIG_PATH
+    if config_path.exists():
         try:
-            data = json.loads(FILTER_CONFIG_PATH.read_text(encoding="utf-8"))
+            data = json.loads(config_path.read_text(encoding="utf-8"))
             saved_enabled = data.get("enabled_patterns", {})
             if isinstance(saved_enabled, dict):
                 for k, v in saved_enabled.items():
@@ -758,7 +925,7 @@ def discover_steam_dirs() -> List[Path]:
 def get_active_patterns(enabled_map: Dict[str, bool], custom_patterns: List[Dict[str, object]]) -> List[Tuple[str, str]]:
     """Combine enabled default filters with valid custom rules."""
     active: List[Tuple[str, str]] = []
-    for label, pattern, _default, _tip in DEFAULT_JUNK_ITEMS:
+    for label, pattern, _default, _tip in JUNK_PATTERNS:
         if enabled_map.get(label, False):
             active.append((label, pattern))
     for item in custom_patterns:
@@ -1026,12 +1193,15 @@ def load_steam_shortcuts(user_dir: Path) -> Tuple[dict, set, set, int, Dict[str,
 class heroicToSteamApp:
     """Tkinter application coordinating the interface, filters, and sync operations."""
 
-    def __init__(self, root: tk.Tk):
+    def __init__(self, root: tk.Tk, user_id: Optional[str] = None):
         """Initialize application state, theme, interface, and initial data."""
         self.root = root
         self.root.title("Void V — Heroic → Steam Sync")
         self.root.configure(bg=PALETTE["bg_main"])
         self._configure_initial_window_size()
+        self.db_conn = init_db()
+        self._loaded_shortcuts_accounts = set()
+        self.preselected_user_id = user_id
 
         logo_png = Path(__file__).resolve().parent / "assets" / "icon.png"
         if logo_png.exists():
@@ -1076,6 +1246,7 @@ class heroicToSteamApp:
 
         self._setup_styles()
         self._build_ui()
+        self.root.protocol("WM_DELETE_WINDOW", self._on_close)
         self.refresh_steam_status()
         self.refresh_environment_paths()
         self.scan_libraries()
@@ -1151,6 +1322,300 @@ class heroicToSteamApp:
             **self._get_sgdb_options(),
         }
         save_config(enabled_map, self.custom_patterns, sgdb_cfg)
+
+    @staticmethod
+    def _utc_now() -> str:
+        return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+    def _database_log(self, level: str, domain: str, message: str) -> None:
+        self.db_conn.execute(
+            "INSERT INTO action_log (level, domain, message, created_at) VALUES (?, ?, ?, ?)",
+            (level, domain, message, self._utc_now()),
+        )
+
+    def _ensure_shortcuts_loaded(
+        self,
+        user_dir: Path,
+        active_patterns: List[Tuple[str, str]],
+    ) -> None:
+        """Read each account's shortcuts.vdf once and reconcile its clean database rows."""
+        account_id = user_dir.name
+        if account_id in self._loaded_shortcuts_accounts:
+            return
+        data, *_ = load_steam_shortcuts(user_dir)
+        shortcuts = data["shortcuts"]
+        path = user_dir / "config" / "shortcuts.vdf"
+        vdf_mtime = path.stat().st_mtime if path.is_file() else None
+        now = self._utc_now()
+        source_keys = set()
+        with self.db_conn:
+            for vdf_key, entry in shortcuts.items():
+                if not isinstance(entry, dict):
+                    continue
+                source_key = str(vdf_key)
+                source_keys.add(source_key)
+                title = str(entry.get("AppName", entry.get("appname", ""))).strip()
+                app_id = entry.get("appid")
+                try:
+                    app_id = int(app_id) if app_id is not None else None
+                except (TypeError, ValueError):
+                    app_id = None
+                tags = entry.get("tags", {})
+                if isinstance(tags, dict):
+                    tag_values = [str(value) for value in tags.values()]
+                elif isinstance(tags, list):
+                    tag_values = [str(value) for value in tags]
+                else:
+                    tag_values = []
+                junk, _reason = is_junk_item(title, title, active_patterns)
+                pending_insert = self.db_conn.execute(
+                    """
+                    SELECT source_key FROM steam_shortcuts
+                    WHERE steam_account_id = ? AND dirty_status = 'insert'
+                      AND app_name = ? AND app_id IS ? AND launch_options = ?
+                    LIMIT 1
+                    """,
+                    (
+                        account_id,
+                        title,
+                        app_id,
+                        str(entry.get("LaunchOptions", "")),
+                    ),
+                ).fetchone()
+                if pending_insert:
+                    pending_key = pending_insert["source_key"]
+                    self.db_conn.execute(
+                        """
+                        UPDATE steam_shortcuts SET
+                            app_id = ?, app_name = ?, source_store = ?, exe_path = ?,
+                            start_dir = ?, launch_options = ?, icon_path = ?,
+                            shortcut_path = ?, tags_json = ?, is_selected = 0,
+                            is_junk_filtered = ?, dirty_status = 'clean',
+                            vdf_mtime_seen = ?, updated_at = ?, vdf_key = ?,
+                            vdf_entry_json = ?
+                        WHERE steam_account_id = ? AND source_key = ?
+                        """,
+                        (
+                            app_id,
+                            title,
+                            self._detect_store_from_shortcut(entry),
+                            str(entry.get("Exe", "")),
+                            str(entry.get("StartDir", "")),
+                            str(entry.get("LaunchOptions", "")),
+                            str(entry.get("icon", "")),
+                            str(entry.get("ShortcutPath", "")),
+                            json.dumps(tag_values, ensure_ascii=False),
+                            int(junk),
+                            vdf_mtime,
+                            now,
+                            source_key,
+                            json.dumps(entry, ensure_ascii=False),
+                            account_id,
+                            pending_key,
+                        ),
+                    )
+                    source_keys.add(pending_key)
+                    continue
+                self.db_conn.execute(
+                    """
+                    INSERT INTO steam_shortcuts (
+                        steam_account_id, app_id, app_name, source_store, source_key,
+                        exe_path, start_dir, launch_options, icon_path, shortcut_path,
+                        tags_json, is_selected, is_junk_filtered, dirty_status,
+                        vdf_mtime_seen, updated_at, vdf_key, vdf_entry_json
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 'clean', ?, ?, ?, ?)
+                    ON CONFLICT (steam_account_id, source_key) DO UPDATE SET
+                        app_id = excluded.app_id,
+                        app_name = excluded.app_name,
+                        source_store = excluded.source_store,
+                        exe_path = excluded.exe_path,
+                        start_dir = excluded.start_dir,
+                        launch_options = excluded.launch_options,
+                        icon_path = excluded.icon_path,
+                        shortcut_path = excluded.shortcut_path,
+                        tags_json = excluded.tags_json,
+                        is_junk_filtered = excluded.is_junk_filtered,
+                        vdf_mtime_seen = excluded.vdf_mtime_seen,
+                        updated_at = excluded.updated_at,
+                        vdf_key = excluded.vdf_key,
+                        vdf_entry_json = excluded.vdf_entry_json
+                    WHERE steam_shortcuts.dirty_status = 'clean'
+                    """,
+                    (
+                        account_id,
+                        app_id,
+                        title,
+                        self._detect_store_from_shortcut(entry),
+                        source_key,
+                        str(entry.get("Exe", "")),
+                        str(entry.get("StartDir", "")),
+                        str(entry.get("LaunchOptions", "")),
+                        str(entry.get("icon", "")),
+                        str(entry.get("ShortcutPath", "")),
+                        json.dumps(tag_values, ensure_ascii=False),
+                        int(junk),
+                        vdf_mtime,
+                        now,
+                        source_key,
+                        json.dumps(entry, ensure_ascii=False),
+                    ),
+                )
+
+            rows = self.db_conn.execute(
+                "SELECT source_key FROM steam_shortcuts WHERE steam_account_id = ? AND dirty_status = 'clean'",
+                (account_id,),
+            ).fetchall()
+            for row in rows:
+                if row["source_key"] not in source_keys:
+                    self.db_conn.execute(
+                        "DELETE FROM steam_shortcuts WHERE steam_account_id = ? AND source_key = ?",
+                        (account_id, row["source_key"]),
+                    )
+        self._loaded_shortcuts_accounts.add(account_id)
+
+    def _refresh_shortcut_junk_flags(self, user_dir: Path, active_patterns: List[Tuple[str, str]]) -> None:
+        """Apply the editable JUNK_PATTERNS rules to the persisted shortcut mirror."""
+        rows = self.db_conn.execute(
+            "SELECT source_key, app_name, is_junk_filtered FROM steam_shortcuts WHERE steam_account_id = ?",
+            (user_dir.name,),
+        ).fetchall()
+        with self.db_conn:
+            for row in rows:
+                junk, _reason = is_junk_item(row["app_name"], row["app_name"], active_patterns)
+                if int(junk) != row["is_junk_filtered"]:
+                    self.db_conn.execute(
+                        """
+                        UPDATE steam_shortcuts SET is_junk_filtered = ?, updated_at = ?
+                        WHERE steam_account_id = ? AND source_key = ?
+                        """,
+                        (int(junk), self._utc_now(), user_dir.name, row["source_key"]),
+                    )
+
+    def _get_db_shortcuts(self, user_dir: Path) -> Dict[str, dict]:
+        """Build the in-memory VDF view from the selected account's SQLite mirror."""
+        rows = self.db_conn.execute(
+            """
+            SELECT * FROM steam_shortcuts
+            WHERE steam_account_id = ? AND dirty_status != 'delete'
+            ORDER BY CASE WHEN vdf_key GLOB '[0-9]*' THEN CAST(vdf_key AS INTEGER) ELSE 2147483647 END,
+                     source_key
+            """,
+            (user_dir.name,),
+        ).fetchall()
+        shortcuts: Dict[str, dict] = {}
+        next_key = 0
+        for row in rows:
+            try:
+                entry = json.loads(row["vdf_entry_json"])
+            except (TypeError, json.JSONDecodeError):
+                entry = {}
+            if not isinstance(entry, dict):
+                entry = {}
+            entry.update({
+                "AppName": row["app_name"],
+                "Exe": row["exe_path"],
+                "StartDir": row["start_dir"],
+                "LaunchOptions": row["launch_options"],
+                "icon": row["icon_path"],
+                "ShortcutPath": row["shortcut_path"],
+            })
+            if row["app_id"] is not None:
+                entry["appid"] = row["app_id"]
+            try:
+                tags = json.loads(row["tags_json"])
+            except (TypeError, json.JSONDecodeError):
+                tags = []
+            if isinstance(tags, list):
+                entry["tags"] = {str(index): str(tag) for index, tag in enumerate(tags)}
+
+            vdf_key = row["vdf_key"]
+            if not vdf_key:
+                while str(next_key) in shortcuts:
+                    next_key += 1
+                vdf_key = str(next_key)
+                next_key += 1
+                with self.db_conn:
+                    self.db_conn.execute(
+                        """
+                        UPDATE steam_shortcuts SET vdf_key = ?, updated_at = ?
+                        WHERE steam_account_id = ? AND source_key = ?
+                        """,
+                        (vdf_key, self._utc_now(), user_dir.name, row["source_key"]),
+                    )
+            shortcuts[str(vdf_key)] = entry
+        return shortcuts
+
+    def _persist_discovered_games(
+        self,
+        games: List[Dict],
+        filtered_games: List[Dict],
+    ) -> Dict[str, int]:
+        """Keep the Heroic discovery results and current junk-filter decisions in SQLite."""
+        by_uid = {
+            f"{game['runner']}:{game['app_name']}": (game, False)
+            for game in games
+        }
+        by_uid.update({
+            f"{game['runner']}:{game['app_name']}": (game, True)
+            for game in filtered_games
+        })
+        now = self._utc_now()
+        existing_selection = {
+            row["game_uid"]: int(row["is_selected"])
+            for row in self.db_conn.execute(
+                "SELECT game_uid, is_selected FROM discovered_games"
+            )
+        }
+        with self.db_conn:
+            for game_uid, (game, is_junk) in by_uid.items():
+                self.db_conn.execute(
+                    """
+                    INSERT INTO discovered_games (
+                        game_uid, title, normalized_title, store, app_id, install_path,
+                        launch_uri, is_installed, is_junk, junk_reason, last_seen_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)
+                    ON CONFLICT (game_uid) DO UPDATE SET
+                        title = excluded.title,
+                        normalized_title = excluded.normalized_title,
+                        store = excluded.store,
+                        app_id = excluded.app_id,
+                        install_path = excluded.install_path,
+                        launch_uri = excluded.launch_uri,
+                        is_junk = excluded.is_junk,
+                        junk_reason = excluded.junk_reason,
+                        last_seen_at = excluded.last_seen_at
+                    """,
+                    (
+                        game_uid,
+                        str(game.get("title", "")),
+                        normalize_title(game.get("title", "")),
+                        str(game.get("store", "")),
+                        str(game.get("app_name", "")),
+                        str(game.get("install_path", "")),
+                        str(game.get("launch_uri", "")),
+                        int(is_junk),
+                        str(game.get("reason", "")) if is_junk else "",
+                        now,
+                    ),
+                )
+        return existing_selection
+
+    def _set_game_selected(self, game: Dict, selected: bool) -> None:
+        """Persist a library checkbox selection without touching shortcuts.vdf."""
+        game_uid = f"{game['runner']}:{game['app_name']}"
+        with self.db_conn:
+            self.db_conn.execute(
+                "UPDATE discovered_games SET is_selected = ? WHERE game_uid = ?",
+                (int(selected), game_uid),
+            )
+            if game.get("shortcut_key") is not None:
+                self.db_conn.execute(
+                    """
+                    UPDATE steam_shortcuts SET is_selected = ?, updated_at = ?
+                    WHERE steam_account_id = ? AND source_key = ? AND dirty_status != 'delete'
+                    """,
+                    (int(selected), self._utc_now(), self.selected_user_var.get(), str(game["shortcut_key"])),
+                )
 
     def _configure_initial_window_size(self):
         """Set initial and minimum window size (~82% height) before building child widgets."""
@@ -1342,11 +1807,17 @@ class heroicToSteamApp:
         notebook.add(tab_sgdb, text="SteamGridDB")
         notebook.add(tab_all_games, text="All Games")
         notebook.add(tab_free_to_keep, text="Free to Keep")
+        self._f2k_tab_id = str(tab_free_to_keep)
+        notebook.bind("<<NotebookTabChanged>>", self._on_tab_changed, add="+")
 
         self._build_sync_tab(tab_sync)
         self._build_sgdb_tab(tab_sgdb)
         self._build_all_games_tab(tab_all_games)
         self._build_free_to_keep_tab(tab_free_to_keep)
+        for row in self.db_conn.execute(
+            "SELECT domain, message FROM action_log WHERE level IN ('warning', 'error') ORDER BY id"
+        ):
+            self.log(f"[{row['domain']}] {row['message']}")
 
     def _build_sync_tab(self, parent: tk.Frame):
         """Build filters, game selection, and actions for the Sync tab."""
@@ -1373,7 +1844,8 @@ class heroicToSteamApp:
         )
         self.user_combo.pack(side="left", padx=6)
         if user_ids:
-            self.selected_user_var.set(user_ids[0])
+            selected = self.preselected_user_id if self.preselected_user_id in user_ids else user_ids[0]
+            self.selected_user_var.set(selected)
         self.user_combo.bind("<<ComboboxSelected>>", lambda _e: self.scan_libraries())
         ToolTip(
             self.user_combo,
@@ -1583,19 +2055,19 @@ class heroicToSteamApp:
             variant="card",
             tooltip=(
                 "Download artwork only for selected games already in Steam. Uncheck "
-                "'Only show games not already in Steam' to display them."
+                "'Only show games not already in Steam' to display them. Icon paths are queued "
+                "in SQLite; use Save / Sync to write them to shortcuts.vdf."
             ),
         )
         self.download_for_existing_btn.pack(side="right", padx=(0, 8))
 
         self.sync_btn = make_button(
             action_bar,
-            "Add selected games to Steam",
+            "Save / Sync",
             self.sync_selected,
             variant="green",
             tooltip=(
-                "Add selected pending games to shortcuts.vdf after creating a backup. "
-                "Downloads their artwork too if automatic artwork is enabled."
+                "Save selected Heroic games and pending shortcut changes to shortcuts.vdf after creating a backup."
             ),
         )
         self.sync_btn.pack(side="right")
@@ -1867,6 +2339,7 @@ class heroicToSteamApp:
             tooltip= (
                 "\u26A0 ATTENTION \u26A0\n"
                 "Batch download artwork for every matching Heroic game already in the selected account's shortcuts.vdf.\n"
+                "Icon paths are queued in SQLite; use Save / Sync to write them to shortcuts.vdf.\n"
                 "This can take a while. Existing artwork files are kept and are not overwritten."
             ),
         ).pack(side="left")
@@ -2018,10 +2491,7 @@ class heroicToSteamApp:
 
     def _build_free_to_keep_tab(self, parent: tk.Frame) -> None:
         """Build the GamerPower feed, status filters, and action list."""
-        cache_dir = Path(__file__).resolve().parent / "cache"
-        self._f2k_cache_path = cache_dir / "f2k_feed_cache.json"
-        self._f2k_claimed_path = cache_dir / "claimed_list.json"
-        self._f2k_skipped_path = cache_dir / "skipped_cooldown.json"
+        self._f2k_cache_path = CACHE_DIR / "f2k_feed_cache.json"
         self._f2k_offers: List[Dict[str, str]] = []
         self._f2k_claimed: Dict[str, dict] = {}
         self._f2k_skipped: Dict[str, dict] = {}
@@ -2102,38 +2572,67 @@ class heroicToSteamApp:
             ).pack(side="left", padx=(0, 10))
 
         _canvas, self._f2k_list_frame = self._make_scrollable_list(parent, height=250)
-        try:
-            self._reload_f2k_tracking()
-        except OSError as exc:
-            self.log(f"[Free to Keep] Could not initialize tracking files: {exc}")
+        self._reload_f2k_tracking()
         self._f2k_offers, self._f2k_updated_at, cache_error = self._read_f2k_cache()
         if cache_error:
             self.log(f"[Free to Keep] {cache_error}")
+        elif self._f2k_offers:
+            self._sync_f2k_offers(self._f2k_offers, self._f2k_updated_at)
         self._set_f2k_updated_label(self._f2k_updated_at)
         if self._f2k_offers:
             self._f2k_notice_lbl.configure(text="Showing the locally cached offers.")
         self._render_f2k_offers()
 
+    def _on_tab_changed(self, event: tk.Event) -> None:
+        """Expire old skips and refresh the feed when its tab is opened."""
+        notebook = event.widget
+        if notebook.select() == self._f2k_tab_id:
+            self._reload_f2k_tracking()
+            self._render_f2k_offers()
+            self._refresh_free_to_keep()
+
     def _reload_f2k_tracking(self) -> None:
-        """Load both status files once and expire only old Skip entries."""
-        now_ts = datetime.now(timezone.utc).timestamp()
-        self._f2k_claimed = load_f2k_tracking_json(self._f2k_claimed_path, now_ts)
-        self._f2k_skipped = load_f2k_tracking_json(
-            self._f2k_skipped_path,
-            now_ts,
-            expire_after_seconds=F2K_SKIP_COOLDOWN_SECONDS,
-        )
+        """Remove expired skips and load the current offer statuses from SQLite."""
+        now_epoch = datetime.now(timezone.utc).timestamp()
+        with self.db_conn:
+            self.db_conn.execute(
+                "DELETE FROM f2k_state WHERE expires_at < ? AND status = 'skipped'",
+                (now_epoch,),
+            )
+        rows = self.db_conn.execute(
+            "SELECT item_key, title, store, stamped_at, status FROM f2k_state"
+        ).fetchall()
+        self._f2k_claimed = {}
+        self._f2k_skipped = {}
+        for row in rows:
+            target = self._f2k_claimed if row["status"] == "claimed" else self._f2k_skipped
+            target[row["item_key"]] = {
+                "title": row["title"],
+                "store": row["store"],
+                "stamped_at": row["stamped_at"],
+            }
 
     def _read_f2k_cache(self) -> Tuple[List[Dict[str, str]], str, str]:
         """Return normalized cached offers, their timestamp, and any cache warning."""
         if not self._f2k_cache_path.is_file():
-            return [], "", ""
+            db_offers, db_updated_at = self._read_f2k_db_cache()
+            return db_offers, db_updated_at, ""
         try:
             payload = json.loads(self._f2k_cache_path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError, UnicodeDecodeError) as exc:
-            return [], "", f"Could not read the local feed cache: {exc}"
+            db_offers, db_updated_at = self._read_f2k_db_cache()
+            return (
+                db_offers,
+                db_updated_at,
+                f"Could not read the local feed cache; using the SQLite copy: {exc}",
+            )
         if not isinstance(payload, dict) or not isinstance(payload.get("offers"), list):
-            return [], "", "The local feed cache has an invalid format."
+            db_offers, db_updated_at = self._read_f2k_db_cache()
+            return (
+                db_offers,
+                db_updated_at,
+                "The local feed cache has an invalid format; using the SQLite copy.",
+            )
 
         offers: Dict[str, Dict[str, str]] = {}
         for raw in payload["offers"]:
@@ -2143,11 +2642,78 @@ class heroicToSteamApp:
         updated_at = str(payload.get("updated_at", "")).strip()
         return sort_f2k_offers(list(offers.values())), updated_at, ""
 
+    def _read_f2k_db_cache(self) -> Tuple[List[Dict[str, str]], str]:
+        rows = self.db_conn.execute(
+            """
+            SELECT item_key, external_id, title, store, raw_store, offer_type,
+                   store_url, worth, end_date
+            FROM f2k_offers WHERE is_active = 1
+            ORDER BY store ASC, normalized_title ASC
+            """
+        ).fetchall()
+        timestamp = self.db_conn.execute(
+            "SELECT MAX(fetched_at) FROM f2k_offers WHERE is_active = 1"
+        ).fetchone()[0]
+        offers = [
+            {
+                "key": row["item_key"],
+                "id": row["external_id"],
+                "title": row["title"],
+                "store": row["store"],
+                "raw_store": row["raw_store"],
+                "type": row["offer_type"],
+                "url": row["store_url"],
+                "worth": row["worth"],
+                "end_date": row["end_date"],
+            }
+            for row in rows
+        ]
+        return offers, str(timestamp or "")
+
     def _save_f2k_cache(self, offers: List[Dict[str, str]], updated_at: str) -> None:
         write_json_atomically(
             self._f2k_cache_path,
             {"version": 1, "updated_at": updated_at, "offers": offers},
         )
+
+    def _sync_f2k_offers(self, offers: List[Dict[str, str]], fetched_at: str) -> None:
+        """Synchronize the cached feed into SQLite without changing user statuses."""
+        with self.db_conn:
+            self.db_conn.execute("UPDATE f2k_offers SET is_active = 0")
+            for offer in offers:
+                self.db_conn.execute(
+                    """
+                    INSERT INTO f2k_offers (
+                        item_key, external_id, title, normalized_title, store, raw_store,
+                        offer_type, store_url, worth, end_date, fetched_at, is_active
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+                    ON CONFLICT (item_key) DO UPDATE SET
+                        external_id = excluded.external_id,
+                        title = excluded.title,
+                        normalized_title = excluded.normalized_title,
+                        store = excluded.store,
+                        raw_store = excluded.raw_store,
+                        offer_type = excluded.offer_type,
+                        store_url = excluded.store_url,
+                        worth = excluded.worth,
+                        end_date = excluded.end_date,
+                        fetched_at = excluded.fetched_at,
+                        is_active = 1
+                    """,
+                    (
+                        offer["key"],
+                        offer.get("id", ""),
+                        offer["title"],
+                        normalize_title(offer["title"]),
+                        offer["store"],
+                        offer.get("raw_store", offer["store"]),
+                        offer.get("type", "game"),
+                        offer["url"],
+                        offer.get("worth", ""),
+                        offer.get("end_date", ""),
+                        fetched_at or self._utc_now(),
+                    ),
+                )
 
     def _set_f2k_updated_label(self, updated_at: str) -> None:
         if not updated_at:
@@ -2166,12 +2732,7 @@ class heroicToSteamApp:
         """Fetch the feed on a worker thread and update Tk only via root.after."""
         if self._f2k_refresh_in_progress:
             return
-        try:
-            self._reload_f2k_tracking()
-        except OSError as exc:
-            self.log(f"[Free to Keep] Could not load tracking files: {exc}")
-            messagebox.showerror("Free to Keep", f"Could not load local tracking files:\n{exc}")
-            return
+        self._reload_f2k_tracking()
 
         self._f2k_refresh_in_progress = True
         set_button_enabled(self._f2k_refresh_btn, False)
@@ -2237,11 +2798,16 @@ class heroicToSteamApp:
         set_button_enabled(self._f2k_refresh_btn, True)
         self._f2k_offers = offers
         self._f2k_updated_at = updated_at
+        if not error:
+            try:
+                self._sync_f2k_offers(offers, updated_at)
+            except sqlite3.Error as exc:
+                cache_warning = f"Offers were fetched, but SQLite could not be updated: {exc}"
         self._set_f2k_updated_label(updated_at)
         self._render_f2k_offers()
 
         if error:
-            if updated_at:
+            if updated_at or offers:
                 status = f"Refresh failed; showing cached offers. {error}"
             else:
                 status = f"Refresh failed and no valid cache is available. {error}"
@@ -2370,20 +2936,43 @@ class heroicToSteamApp:
 
     def _mark_f2k_offer(self, offer: Dict[str, str], status: str) -> None:
         """Persist a user's status and remove only that offer's current row."""
-        path = self._f2k_claimed_path if status == "Claimed" else self._f2k_skipped_path
-        entries = dict(self._f2k_claimed if status == "Claimed" else self._f2k_skipped)
         key = offer["key"]
-        entries[key] = {
-            "title": offer["title"],
-            "store": offer["store"],
-            "stamped_at": datetime.now(timezone.utc).timestamp(),
-        }
+        stamped_at = datetime.now(timezone.utc).timestamp()
+        db_status = "claimed" if status == "Claimed" else "skipped"
+        expires_at = stamped_at + F2K_SKIP_COOLDOWN_SECONDS if db_status == "skipped" else None
         try:
-            write_json_atomically(path, entries)
-        except (OSError, TypeError, ValueError) as exc:
+            with self.db_conn:
+                self.db_conn.execute(
+                    """
+                    INSERT INTO f2k_state (item_key, title, store, status, stamped_at, expires_at)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    ON CONFLICT (item_key) DO UPDATE SET
+                        title = excluded.title,
+                        store = excluded.store,
+                        status = excluded.status,
+                        stamped_at = excluded.stamped_at,
+                        expires_at = excluded.expires_at
+                    """,
+                    (key, offer["title"], offer["store"], db_status, stamped_at, expires_at),
+                )
+                self._database_log(
+                    "info",
+                    "free_to_keep",
+                    f"{db_status}: {offer['title']} ({offer['store']})",
+                )
+        except sqlite3.Error as exc:
             self.log(f"[Free to Keep] Could not save {status} status: {exc}")
             messagebox.showerror("Free to Keep", f"Could not save the {status} status:\n{exc}")
             return
+
+        entries = self._f2k_claimed if db_status == "claimed" else self._f2k_skipped
+        entries[key] = {
+            "title": offer["title"],
+            "store": offer["store"],
+            "stamped_at": stamped_at,
+        }
+        other = self._f2k_skipped if db_status == "claimed" else self._f2k_claimed
+        other.pop(key, None)
 
         if status == "Claimed":
             self._f2k_claimed = entries
@@ -2430,7 +3019,7 @@ class heroicToSteamApp:
             card,
             text=(
                 "Create a key at https://steamcommunity.com/dev/apikey and paste it below.\n"
-                "It will be stored locally in ~/.config/heroic-to-steam/api_config.json "
+                "It will be stored locally in ~/.config/void_v/steam_web_api_config.json "
                 "with restricted permissions (0600), and will not be shown in the main window."
             ),
             bg=PALETTE["bg_secondary"],
@@ -2487,27 +3076,36 @@ class heroicToSteamApp:
                 )
                 return
 
-            cfg_dir = Path.home() / ".config" / "heroic-to-steam"
-            cfg_path = cfg_dir / "api_config.json"
+            cfg_dir = Path.home() / ".config" / "void_v"
+            cfg_path = cfg_dir / "steam_web_api_config.json"
             try:
                 cfg_dir.mkdir(parents=True, exist_ok=True)
-                cfg_path.write_text(
-                    json.dumps({"steam_web_api_key": typed}, ensure_ascii=False, indent=2),
-                    encoding="utf-8",
-                )
+                fd, tmp_name = tempfile.mkstemp(dir=str(cfg_dir), prefix=".steam-api-", suffix=".tmp")
                 try:
-                    os.chmod(cfg_path, stat.S_IRUSR | stat.S_IWUSR)
-                except OSError:
-                    pass
+                    with os.fdopen(fd, "w", encoding="utf-8") as stream:
+                        os.fchmod(stream.fileno(), stat.S_IRUSR | stat.S_IWUSR)
+                        json.dump(
+                            {"steam_web_api_key": typed},
+                            stream,
+                            ensure_ascii=False,
+                            indent=2,
+                        )
+                        stream.flush()
+                        os.fsync(stream.fileno())
+                    os.replace(tmp_name, cfg_path)
+                except Exception:
+                    if os.path.exists(tmp_name):
+                        os.remove(tmp_name)
+                    raise
                 self.log("[Steam API] API key saved locally with restricted permissions (0600).")
                 result_holder["key"] = typed
                 win.destroy()
             except Exception as exc:
                 safe_err = self._sanitize_api_log(str(exc))
-                self.log(f"[Steam API] Could not save api_config.json: {safe_err}")
+                self.log(f"[Steam API] Could not save steam_web_api_config.json: {safe_err}")
                 messagebox.showerror(
                     "Could not save API key",
-                    "Could not create ~/.config/heroic-to-steam/api_config.json.",
+                    "Could not create ~/.config/void_v/steam_web_api_config.json.",
                     parent=win,
                 )
 
@@ -2694,12 +3292,18 @@ class heroicToSteamApp:
         if env_key:
             return env_key
 
-        cfg_path = Path.home() / ".config" / "heroic-to-steam" / "api_config.json"
-        if cfg_path.is_file():
+        config_paths = (
+            Path.home() / ".config" / "void_v" / "steam_web_api_config.json",
+            Path.home() / ".config" / "heroic-to-steam" / "api_config.json",
+        )
+        for cfg_path in config_paths:
+            if not cfg_path.is_file():
+                continue
             try:
                 data = json.loads(cfg_path.read_text(encoding="utf-8"))
                 key = str(data.get("steam_web_api_key", "")).strip()
-                return key
+                if key:
+                    return key
             except Exception as exc:
                 self.log(f"[Steam API] Warning while reading local settings: {self._sanitize_api_log(str(exc))}")
         return ""
@@ -2717,10 +3321,43 @@ class heroicToSteamApp:
 
     def _get_owned_cache_path(self) -> Path:
         """Return the local cache path for games owned by the current account."""
-        base_dir = Path(__file__).resolve().parent if "__file__" in globals() else Path.cwd()
-        cache_dir = base_dir / "cache"
-        cache_dir.mkdir(parents=True, exist_ok=True)
-        return cache_dir / "steam_owned_cache.json"
+        CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        return CACHE_DIR / "steam_owned_cache.json"
+
+    def _sync_owned_games_to_db(
+        self,
+        steamid64: str,
+        games: List[dict],
+        synced_at: str,
+    ) -> None:
+        """Mirror the secure Steam-owned JSON cache into indexed SQLite rows."""
+        user_dir = self._get_current_user_dir()
+        account_id = user_dir.name if user_dir else str(steamid64)
+        cache_path = self._get_owned_cache_path()
+        with self.db_conn:
+            self.db_conn.execute(
+                "DELETE FROM steam_owned_games WHERE steam_account_id = ?",
+                (account_id,),
+            )
+            self.db_conn.executemany(
+                """
+                INSERT INTO steam_owned_games (
+                    steam_account_id, app_id, title, normalized_title, source_cache, synced_at
+                ) VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                [
+                    (
+                        account_id,
+                        str(game.get("appid", "")).strip(),
+                        str(game.get("name", "")).strip(),
+                        normalize_title(game.get("name", "")),
+                        str(cache_path),
+                        synced_at,
+                    )
+                    for game in games
+                    if str(game.get("appid", "")).strip() and str(game.get("name", "")).strip()
+                ],
+            )
 
     def _load_owned_games_cache(self, steamid64: str) -> Tuple[List[dict], str]:
         """Load games from the local cache and return the last update time."""
@@ -2728,12 +3365,17 @@ class heroicToSteamApp:
         if not cache_path.is_file() or not steamid64:
             return [], ""
         try:
+            try:
+                os.chmod(cache_path, stat.S_IRUSR | stat.S_IWUSR)
+            except OSError as exc:
+                self.log(f"[Steam API] Could not restrict cache permissions: {self._sanitize_api_log(str(exc))}")
             payload = json.loads(cache_path.read_text(encoding="utf-8"))
             if str(payload.get("steamid", "")) != str(steamid64):
                 return [], ""
             games = payload.get("games", [])
             updated_at = str(payload.get("updated_at", "")).strip()
             if isinstance(games, list):
+                self._sync_owned_games_to_db(steamid64, games, updated_at)
                 return games, updated_at
         except Exception as exc:
             self.log(f"[Steam API] Warning while reading the local cache: {self._sanitize_api_log(str(exc))}")
@@ -2749,11 +3391,9 @@ class heroicToSteamApp:
             "updated_at": updated_at,
             "games": games,
         }
-        cache_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-        try:
-            os.chmod(cache_path, stat.S_IRUSR | stat.S_IWUSR)
-        except OSError:
-            pass
+        write_json_atomically(cache_path, payload)
+        os.chmod(cache_path, stat.S_IRUSR | stat.S_IWUSR)
+        self._sync_owned_games_to_db(steamid64, games, updated_at)
         return updated_at
 
     def open_help_about_modal(self) -> None:
@@ -2787,10 +3427,10 @@ class heroicToSteamApp:
             "Quick Workflow:\n"
             "1. Select your Steam account and preview pending games before syncing.\n"
             "2. Adjust JUNK_PATTERNS filters and store options as needed.\n"
-            "3. Add selected pending games; Void V backs up shortcuts.vdf before changing it.\n"
+            "3. Select games and click 'Save / Sync'; Void V backs up shortcuts.vdf before writing it.\n"
             "4. To download artwork for existing games, show already-synced titles, select them, "
             "and click 'Download selected artwork'.\n"
-            "5. Close Steam before changing shortcuts.vdf. Use Restore to recover from a backup if needed.\n\n"
+            "5. Close Steam before saving shortcuts.vdf. Use Restore to recover from a backup if needed.\n\n"
             "Full Guide & Terminal Commands:\n"
             "• See USAGE.md in the project root for full setup, .desktop installation, and CLI flags.\n"
             "• Run in terminal: python3 void-v.py --help\n"
@@ -2801,16 +3441,16 @@ class heroicToSteamApp:
             "• Family Sharing titles belong to another account/library, not your SteamID.\n"
             "• Demos, tools, or client-only entries may differ from GetOwnedGames.\n\n"
             "Local Data Paths:\n"
-            "• Steam Web API key: ~/.config/heroic-to-steam/api_config.json (0600)\n"
+            "• Steam Web API key: ~/.config/void_v/steam_web_api_config.json (0600)\n"
+            "• Local database: cache/void_v.db\n"
             "• Owned games cache: cache/steam_owned_cache.json\n"
-            "• Free-to-keep cache and status: cache/f2k_feed_cache.json, "
-            "cache/claimed_list.json, and cache/skipped_cooldown.json\n\n"
+            "• Free-to-keep feed cache and status: cache/f2k_feed_cache.json and cache/void_v.db\n\n"
             "About Void V:\n"
             "• Name & Identity: Void V — Heroic → Steam Sync, bridging the void between\n"
             "  Heroic Games Launcher and Steam vaults on Linux.\n"
             "• Stack & Scope: Python + Tkinter desktop tool with shortcuts.vdf management,\n"
-            "  local filter persistence, optional SteamGridDB artwork, Steam Web API cache,\n"
-            "  and manually refreshed GamerPower free-to-keep offers.\n"
+            "  SQLite-backed local state, editable JUNK_PATTERNS filters, optional SteamGridDB artwork,\n"
+            "  Steam Web API cache, and GamerPower free-to-keep offers.\n"
             "• License: MIT License (see LICENSE in the repository root)."
         )
 
@@ -2892,30 +3532,19 @@ class heroicToSteamApp:
         seen_keys = set()
         installed_appids = set()
 
-        # 1. Shortcuts registered in shortcuts.vdf, including games synced from Heroic.
-        shortcuts_path = user_dir / "config" / "shortcuts.vdf"
-        if shortcuts_path.exists():
-            try:
-                with open(shortcuts_path, "rb") as f:
-                    data = vdf.binary_load(f)
-                shortcuts = data.get("shortcuts", {})
-                if isinstance(shortcuts, dict):
-                    for entry in shortcuts.values():
-                        if not isinstance(entry, dict):
-                            continue
-                        title = str(entry.get("AppName", entry.get("appname", ""))).strip()
-                        if not title:
-                            continue
-                        raw_appid = entry.get("appid", "")
-                        appid_str = str(int(raw_appid) & 0xFFFFFFFF) if isinstance(raw_appid, int) else str(raw_appid)
-                        store = self._detect_store_from_shortcut(entry)
-                        detail = str(entry.get("LaunchOptions", "") or entry.get("Exe", "") or "Steam shortcut").strip()
-                        key = ("shortcut", appid_str, title.lower())
-                        if key not in seen_keys:
-                            seen_keys.add(key)
-                            rows.append((title, store, appid_str, detail))
-            except Exception as e:
-                self.log(f"[All Games] Warning while reading shortcuts.vdf: {e}")
+        # 1. Shortcuts mirrored from shortcuts.vdf into SQLite at account load.
+        for entry in self._get_db_shortcuts(user_dir).values():
+            title = str(entry.get("AppName", entry.get("appname", ""))).strip()
+            if not title:
+                continue
+            raw_appid = entry.get("appid", "")
+            appid_str = str(int(raw_appid) & 0xFFFFFFFF) if isinstance(raw_appid, int) else str(raw_appid)
+            store = self._detect_store_from_shortcut(entry)
+            detail = str(entry.get("LaunchOptions", "") or entry.get("Exe", "") or "Steam shortcut").strip()
+            key = ("shortcut", appid_str, title.lower())
+            if key not in seen_keys:
+                seen_keys.add(key)
+                rows.append((title, store, appid_str, detail))
 
         # 2. Native games installed in steamapps directories (appmanifest_*.acf).
         steam_root = user_dir.parent.parent
@@ -2955,13 +3584,23 @@ class heroicToSteamApp:
                 except Exception:
                     continue
 
-        # 3. Account games in the JSON cache that are not installed locally.
+        # 3. Account games mirrored from the secure JSON cache into SQLite.
         steamid64 = self._steamid32_to_steamid64(user_dir.name)
-        cached_games, updated_at = self._load_owned_games_cache(steamid64)
+        owned_games = self.db_conn.execute(
+            "SELECT app_id, title, synced_at FROM steam_owned_games WHERE steam_account_id = ?",
+            (user_dir.name,),
+        ).fetchall()
+        if not owned_games:
+            self._load_owned_games_cache(steamid64)
+            owned_games = self.db_conn.execute(
+                "SELECT app_id, title, synced_at FROM steam_owned_games WHERE steam_account_id = ?",
+                (user_dir.name,),
+            ).fetchall()
+        updated_at = owned_games[0]["synced_at"] if owned_games else ""
         cache_note = f"Cache API ({updated_at})" if updated_at else "Cache API"
-        for item in cached_games:
-            appid_str = str(item.get("appid", "")).strip()
-            title = str(item.get("name", "")).strip()
+        for item in owned_games:
+            appid_str = str(item["app_id"]).strip()
+            title = str(item["title"]).strip()
             if not appid_str or not title or appid_str in installed_appids:
                 continue
             key = ("uninstalled_steam", appid_str, title.lower())
@@ -3054,8 +3693,7 @@ class heroicToSteamApp:
             )
             return
 
-        data, _titles, _opts, _max_idx, _ = load_steam_shortcuts(user_dir)
-        shortcuts = data.get("shortcuts", {})
+        shortcuts = self._get_db_shortcuts(user_dir)
         targets: List[Tuple[str, int]] = []
         selected_shortcut_keys = set()
 
@@ -3097,50 +3735,67 @@ class heroicToSteamApp:
         messagebox.showinfo("SteamGridDB", "Artwork download finished. See the activity log for details.")
 
     def _update_shortcuts_icons(self, user_dir: Path, icon_paths: Dict[int, str]):
-        """Update shortcut icon fields with the downloaded artwork paths."""
+        """Queue downloaded icon paths in SQLite for the next Save / Sync."""
         if not icon_paths:
             return
         if self.refresh_steam_status() and not self.allow_steam_running_var.get():
-            self.log("[ICON] Steam is running: the icon was saved in config/grid/, but shortcuts.vdf was not changed.")
+            self.log("[ICON] Steam is running: icon files were saved, but shortcut changes remain queued.")
             return
 
-        config_dir = user_dir / "config"
-        shortcuts_path = config_dir / "shortcuts.vdf"
-        if not shortcuts_path.exists():
-            return
-
-        with open(shortcuts_path, "rb") as f:
-            data = vdf.binary_load(f)
-
-        shortcuts = data.get("shortcuts", {})
         updated = 0
-        for entry in shortcuts.values():
-            if not isinstance(entry, dict):
-                continue
-            raw_id = entry.get("appid")
-            if isinstance(raw_id, int) and raw_id in icon_paths:
-                if entry.get("icon") != icon_paths[raw_id]:
-                    entry["icon"] = icon_paths[raw_id]
-                    updated += 1
+        with self.db_conn:
+            for row in self.db_conn.execute(
+                "SELECT source_key, app_id, dirty_status, vdf_entry_json FROM steam_shortcuts "
+                "WHERE steam_account_id = ? AND dirty_status != 'delete'",
+                (user_dir.name,),
+            ).fetchall():
+                if isinstance(row["app_id"], int) and row["app_id"] in icon_paths:
+                    icon_path = icon_paths[row["app_id"]]
+                    try:
+                        entry = json.loads(row["vdf_entry_json"])
+                    except (TypeError, json.JSONDecodeError):
+                        entry = {}
+                    if not isinstance(entry, dict):
+                        entry = {}
+                    if entry.get("icon") != icon_path:
+                        entry["icon"] = icon_path
+                        self.db_conn.execute(
+                            """
+                            UPDATE steam_shortcuts
+                            SET icon_path = ?, vdf_entry_json = ?,
+                                dirty_status = CASE WHEN dirty_status = 'clean' THEN 'update' ELSE dirty_status END,
+                                updated_at = ?
+                            WHERE steam_account_id = ? AND source_key = ?
+                            """,
+                            (
+                                icon_path,
+                                json.dumps(entry, ensure_ascii=False),
+                                self._utc_now(),
+                                user_dir.name,
+                                row["source_key"],
+                            ),
+                        )
+                        self.db_conn.execute(
+                            """
+                            INSERT OR REPLACE INTO sgdb_cache
+                                (cache_key, game_title, sgdb_game_id, asset_type, local_path, remote_url, fetched_at)
+                            SELECT ?, app_name, '', 'icon', ?, '', ?
+                            FROM steam_shortcuts WHERE steam_account_id = ? AND source_key = ?
+                            """,
+                            (
+                                f"{user_dir.name}:{row['app_id']}:icon",
+                                icon_path,
+                                self._utc_now(),
+                                user_dir.name,
+                                row["source_key"],
+                            ),
+                        )
+                        updated += 1
 
         if updated == 0:
             return
-
-        buf = io.BytesIO()
-        vdf.binary_dump(data, buf)
-        serialized = buf.getvalue()
-
-        fd, tmp_name = tempfile.mkstemp(dir=str(config_dir), prefix=".shortcuts_", suffix=".tmp")
-        # Writing to a temporary file prevents leaving a partial VDF if the operation fails.
-        try:
-            with os.fdopen(fd, "wb") as tmp_file:
-                tmp_file.write(serialized)
-            os.replace(tmp_name, shortcuts_path)
-            self.log(f"[ICON] Updated the 'icon' field for {updated} game(s) in shortcuts.vdf.")
-        except Exception as e:
-            if os.path.exists(tmp_name):
-                os.remove(tmp_name)
-            self.log(f"[ERROR] Could not update icons in shortcuts.vdf: {e}")
+        self.log(f"[ICON] Queued {updated} shortcut icon change(s); use Save / Sync to write them.")
+        self._update_selected_count()
 
     def _set_all_junk_filters(self, value: bool):
         """Enable or disable all default and custom filters at once."""
@@ -3231,9 +3886,39 @@ class heroicToSteamApp:
 
     def _set_all_games(self, value: bool):
         """Select or deselect all currently displayed games."""
-        for var in self.game_vars.values():
+        for game in self.displayed_games:
+            key = f"{game['runner']}:{game['app_name']}"
+            var = self.game_vars.get(key)
+            if var is None:
+                continue
             var.set(value)
+            self._set_game_selected(game, value)
         self._update_selected_count()
+
+    def _on_game_selection_changed(self, game: Dict) -> None:
+        """Persist a checkbox change before updating the shared selection count."""
+        key = f"{game['runner']}:{game['app_name']}"
+        selected = self.game_vars[key].get()
+        self._set_game_selected(game, selected)
+        self._update_selected_count()
+
+    def _has_pending_vdf_changes(self) -> bool:
+        account_id = self.selected_user_var.get()
+        if not account_id:
+            return False
+        return self.db_conn.execute(
+            """
+            SELECT 1 FROM steam_shortcuts
+            WHERE steam_account_id = ? AND dirty_status != 'clean'
+            LIMIT 1
+            """,
+            (account_id,),
+        ).fetchone() is not None
+
+    def _has_selected_games(self) -> bool:
+        return self.db_conn.execute(
+            "SELECT 1 FROM discovered_games WHERE is_selected = 1 AND is_junk = 0 LIMIT 1"
+        ).fetchone() is not None
 
     def _update_selected_count(self):
         """Update the selected-game count in the footer."""
@@ -3243,6 +3928,11 @@ class heroicToSteamApp:
             self.download_for_existing_btn,
             bool(self.only_not_in_steam_var.get() == False ) and count > 0,
         )
+        if hasattr(self, "sync_btn"):
+            set_button_enabled(
+                self.sync_btn,
+                count > 0 or self._has_selected_games() or self._has_pending_vdf_changes(),
+            )
 
     def refresh_steam_status(self) -> bool:
         """Check for Steam processes and enable or block syncing based on the setting."""
@@ -3256,7 +3946,12 @@ class heroicToSteamApp:
                     bg=PALETTE["attention"],
                     fg=PALETTE["on_warning"],
                 )
-                set_button_enabled(self.sync_btn, bool(self.displayed_games))
+                set_button_enabled(
+                    self.sync_btn,
+                    bool(sum(var.get() for var in self.game_vars.values()))
+                    or self._has_selected_games()
+                    or self._has_pending_vdf_changes(),
+                )
             else:
                 self.status_badge.config(
                     text="● Steam running (sync blocked)",
@@ -3271,7 +3966,12 @@ class heroicToSteamApp:
                 bg=PALETTE["green"],
                 fg=PALETTE["on_green"],
             )
-            set_button_enabled(self.sync_btn, bool(self.displayed_games))
+            set_button_enabled(
+                self.sync_btn,
+                bool(sum(var.get() for var in self.game_vars.values()))
+                or self._has_selected_games()
+                or self._has_pending_vdf_changes(),
+            )
             return False
 
     def _get_current_user_dir(self) -> Optional[Path]:
@@ -3291,11 +3991,6 @@ class heroicToSteamApp:
         self.filtered_games.clear()
         self.already_synced.clear()
         self._update_selected_count()
-        self.refresh_all_games_tab()
-
-        if not self.heroic_dir:
-            self.log("[ERROR] Heroic library folder was not found.")
-            return
 
         user_dir = self._get_current_user_dir()
         if not user_dir:
@@ -3303,10 +3998,17 @@ class heroicToSteamApp:
             return
 
         active_patterns = self._get_active_patterns()
+        self._ensure_shortcuts_loaded(user_dir, active_patterns)
+        self._refresh_shortcut_junk_flags(user_dir, active_patterns)
+        self.refresh_all_games_tab()
+        if not self.heroic_dir:
+            self.log("[ERROR] Heroic library folder was not found.")
+            return
+
         games, filtered = collect_heroic_games(self.heroic_dir, active_patterns)
         self.filtered_games = filtered
-        data, existing_titles, existing_opts, _max_idx, _t2id = load_steam_shortcuts(user_dir)
-        shortcuts = data.get("shortcuts", {})
+        saved_selection = self._persist_discovered_games(games, filtered)
+        shortcuts = self._get_db_shortcuts(user_dir)
 
         selected_store = self.store_filter_var.get()
         only_not_in_steam = bool(self.only_not_in_steam_var.get())
@@ -3327,6 +4029,8 @@ class heroicToSteamApp:
                 matched_heroic_titles.add(title)
                 matched_heroic_uris.add(uri)
                 matched_shortcut_keys.add(str(shortcut_key))
+                game["shortcut_key"] = str(shortcut_key)
+                game["is_steam_shortcut"] = True
                 self.already_synced.append({**game, "shortcut_key": str(shortcut_key)})
                 in_steam_keys.add(f"{game['runner']}:{game['app_name']}")
             else:
@@ -3392,15 +4096,20 @@ class heroicToSteamApp:
             for game in self.displayed_games:
                 key = f"{game['runner']}:{game['app_name']}"
                 in_steam = game.get("is_steam_shortcut", False) or key in in_steam_keys
-                var = tk.BooleanVar(value=not in_steam)
+                if key in saved_selection:
+                    selected = bool(saved_selection[key])
+                else:
+                    selected = not in_steam
+                var = tk.BooleanVar(value=selected)
                 self.game_vars[key] = var
+                self._set_game_selected(game, selected)
 
                 suffix = " (already in Steam)" if in_steam else ""
                 cb = make_checkbox(
                     self.games_frame,
                     text=f"{game['title']}  {game['store']}{suffix}",
                     variable=var,
-                    command=self._update_selected_count,
+                    command=lambda current=game: self._on_game_selection_changed(current),
                     bg=PALETTE["bg_main"],
                     fg=PALETTE["fg_muted"] if in_steam else PALETTE["fg_main"],
                     font_size=9
@@ -3528,20 +4237,87 @@ class heroicToSteamApp:
             shutil.copy2(bak_path, shortcuts_path)
             self.log(f"[RESTORED] {bak_path.name} -> {shortcuts_path}")
             messagebox.showinfo("Restore complete", "The Steam library (shortcuts.vdf) was restored successfully.")
+            self._loaded_shortcuts_accounts.discard(user_dir.name)
             self.scan_libraries()
         except Exception as e:
             self.log(f"[ERROR] Could not restore the Steam library: {e}")
             messagebox.showerror("Restore failed", str(e))
 
-    def sync_selected(self):
-        """Add selected games to shortcuts.vdf with a backup and safe-write handling."""
+    def _write_pending_shortcuts(self, user_dir: Path) -> bool:
+        """Write only dirty database records to shortcuts.vdf, then mark them clean."""
+        account_id = user_dir.name
+        dirty_rows = self.db_conn.execute(
+            """
+            SELECT source_key, dirty_status FROM steam_shortcuts
+            WHERE steam_account_id = ? AND dirty_status != 'clean'
+            """,
+            (account_id,),
+        ).fetchall()
+        if not dirty_rows:
+            return True
+
+        config_dir = user_dir / "config"
+        config_dir.mkdir(parents=True, exist_ok=True)
+        shortcuts_path = config_dir / "shortcuts.vdf"
+        shortcuts = self._get_db_shortcuts(user_dir)
+        data = {"shortcuts": shortcuts}
+
+        try:
+            if shortcuts_path.is_file():
+                shutil.copy2(shortcuts_path, config_dir / "shortcuts.vdf.bak")
+                self.log("[BACKUP] Saved as shortcuts.vdf.bak")
+
+            buffer = io.BytesIO()
+            vdf.binary_dump(data, buffer)
+            fd, tmp_name = tempfile.mkstemp(dir=str(config_dir), prefix=".shortcuts_", suffix=".tmp")
+            try:
+                with os.fdopen(fd, "wb") as tmp_file:
+                    tmp_file.write(buffer.getvalue())
+                    tmp_file.flush()
+                    os.fsync(tmp_file.fileno())
+                os.replace(tmp_name, shortcuts_path)
+            except Exception:
+                if os.path.exists(tmp_name):
+                    os.remove(tmp_name)
+                raise
+        except Exception as exc:
+            self.log(f"[ERROR] Could not write shortcuts.vdf: {exc}")
+            messagebox.showerror("Save failed", str(exc))
+            return False
+
+        new_mtime = shortcuts_path.stat().st_mtime
+        with self.db_conn:
+            self.db_conn.execute(
+                """
+                UPDATE steam_shortcuts
+                SET dirty_status = 'clean', is_selected = 0, vdf_mtime_seen = ?, updated_at = ?
+                WHERE steam_account_id = ? AND dirty_status IN ('clean', 'insert', 'update')
+                """,
+                (new_mtime, self._utc_now(), account_id),
+            )
+            self.db_conn.execute(
+                "DELETE FROM steam_shortcuts WHERE steam_account_id = ? AND dirty_status = 'delete'",
+                (account_id,),
+            )
+            self.db_conn.execute(
+                "UPDATE discovered_games SET is_selected = 0 WHERE is_selected = 1"
+            )
+            self._database_log(
+                "info",
+                "shortcuts",
+                f"Saved {len(dirty_rows)} dirty shortcut record(s) for Steam account {account_id}.",
+            )
+        return True
+
+    def sync_selected(self, close_after: bool = False) -> bool:
+        """Stage selected games in SQLite and commit pending VDF changes on demand."""
         steam_running = self.refresh_steam_status()
         if steam_running and not self.allow_steam_running_var.get():
             messagebox.showwarning(
                 "Steam is running",
-                "Fully exit Steam before adding games to avoid conflicts with shortcuts.vdf.",
+                "Fully exit Steam before saving shortcuts.vdf, or enable '--allow-steam-running' and proceed with caution.",
             )
-            return
+            return False
 
         if steam_running and self.allow_steam_running_var.get():
             if not messagebox.askyesno(
@@ -3550,117 +4326,182 @@ class heroicToSteamApp:
                 "Changes to shortcuts.vdf may conflict with Steam or be overwritten when Steam exits.\n"
                 "Continue anyway?",
             ):
-                return
+                return False
 
         user_dir = self._get_current_user_dir()
         if not user_dir:
-            return
+            return False
 
-        game_vars = self.game_vars
-        has_selection = False
-        to_add = []
-        for game in self.displayed_games:
-            var = game_vars.get(f"{game['runner']}:{game['app_name']}")
-            if var is not None and var.get():
-                has_selection = True
-                if not game.get("is_steam_shortcut"):
-                    to_add.append(game)
-        if not to_add:
-            if has_selection:
-                messagebox.showinfo(
-                    "No pending Heroic games selected",
-                    "Selected Steam shortcuts are already in Steam and cannot be added again. Use the artwork action to update their artwork.",
-                )
-            else:
-                messagebox.showinfo("Nothing selected", "Select at least one pending Heroic game to add.")
-            return
+        selected_games = [
+            {
+                "runner": row["game_uid"].split(":", 1)[0],
+                "app_name": row["game_uid"].split(":", 1)[1],
+                "title": row["title"],
+                "store": row["store"],
+                "launch_uri": row["launch_uri"],
+            }
+            for row in self.db_conn.execute(
+                """
+                SELECT game_uid, title, store, launch_uri
+                FROM discovered_games WHERE is_selected = 1 AND is_junk = 0
+                """
+            )
+        ]
 
-        config_dir = user_dir / "config"
-        config_dir.mkdir(parents=True, exist_ok=True)
-        shortcuts_path = config_dir / "shortcuts.vdf"
-
-        data, existing_titles, existing_opts, max_index, _t2id = load_steam_shortcuts(user_dir)
-        shortcuts = data.setdefault("shortcuts", {})
-
-        # "\0" never occurs in a URI, so "uri in blob" equals the old any() over every entry.
-        existing_blob = "\0".join(existing_opts)
-        added_blob = ""
+        shortcuts = self._get_db_shortcuts(user_dir)
+        existing_titles = {
+            str(entry.get("AppName", entry.get("appname", ""))).strip().casefold()
+            for entry in shortcuts.values()
+        }
+        existing_uris = {
+            str(entry.get("LaunchOptions", "")).strip().casefold()
+            for entry in shortcuts.values()
+        }
+        numeric_keys = [int(key) for key in shortcuts if str(key).isdigit()]
+        next_vdf_key = max(numeric_keys, default=-1) + 1
         start_dir = f'"{Path.home()}"'
         exe_cmd = "xdg-open"
         added_items: List[Tuple[str, int]] = []
-        log_lines: List[str] = []
+        now = self._utc_now()
+        with self.db_conn:
+            for game in selected_games:
+                title = game["title"]
+                uri = game["launch_uri"]
+                title_key = title.casefold()
+                uri_key = uri.casefold()
+                if title_key in existing_titles or uri_key in existing_uris:
+                    self.db_conn.execute(
+                        "UPDATE discovered_games SET is_selected = 0 WHERE game_uid = ?",
+                        (f"{game['runner']}:{game['app_name']}",),
+                    )
+                    continue
 
-        for game in to_add:
-            title = game["title"]
-            uri = game["launch_uri"]
-            title_key = title.lower()
-            if title_key in existing_titles:
-                continue
-            uri_key = uri.lower()
-            if uri_key in existing_blob or uri_key in added_blob:
-                continue
+                appid = generate_steam_appid(exe_cmd, title)
+                entry = {
+                    "appid": appid,
+                    "AppName": title,
+                    "Exe": f'"{exe_cmd}"',
+                    "StartDir": start_dir,
+                    "icon": "",
+                    "ShortcutPath": "",
+                    "LaunchOptions": uri,
+                    "IsHidden": 0,
+                    "AllowDesktopConfig": 1,
+                    "AllowOverlay": 1,
+                    "OpenVR": 0,
+                    "Devkit": 0,
+                    "DevkitGameID": "",
+                    "DevkitOverrideAppID": 0,
+                    "LastPlayTime": 0,
+                    "FlatpakAppID": "",
+                    "tags": {"0": "Heroic", "1": game["store"]},
+                }
+                source_key = f"pending:{game['runner']}:{game['app_name']}"
+                self.db_conn.execute(
+                    """
+                    INSERT INTO steam_shortcuts (
+                        steam_account_id, app_id, app_name, source_store, source_key,
+                        exe_path, start_dir, launch_options, icon_path, shortcut_path,
+                        tags_json, is_selected, is_junk_filtered, dirty_status,
+                        vdf_mtime_seen, updated_at, vdf_key, vdf_entry_json
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, 1, 0, 'insert', NULL, ?, ?, ?)
+                    ON CONFLICT (steam_account_id, source_key) DO UPDATE SET
+                        app_id = excluded.app_id,
+                        app_name = excluded.app_name,
+                        source_store = excluded.source_store,
+                        exe_path = excluded.exe_path,
+                        start_dir = excluded.start_dir,
+                        launch_options = excluded.launch_options,
+                        tags_json = excluded.tags_json,
+                        is_selected = 1,
+                        dirty_status = CASE
+                            WHEN steam_shortcuts.dirty_status = 'clean' THEN 'update'
+                            ELSE steam_shortcuts.dirty_status
+                        END,
+                        updated_at = excluded.updated_at,
+                        vdf_key = excluded.vdf_key,
+                        vdf_entry_json = excluded.vdf_entry_json
+                    """,
+                    (
+                        user_dir.name,
+                        appid,
+                        title,
+                        game["store"],
+                        source_key,
+                        entry["Exe"],
+                        entry["StartDir"],
+                        uri,
+                        entry["icon"],
+                        json.dumps(["Heroic", game["store"]], ensure_ascii=False),
+                        now,
+                        str(next_vdf_key),
+                        json.dumps(entry, ensure_ascii=False),
+                    ),
+                )
+                next_vdf_key += 1
+                existing_titles.add(title_key)
+                existing_uris.add(uri_key)
+                added_items.append((title, appid))
+                self.db_conn.execute(
+                    "UPDATE discovered_games SET is_selected = 0 WHERE game_uid = ?",
+                    (f"{game['runner']}:{game['app_name']}",),
+                )
 
-            max_index += 1
-            appid = generate_steam_appid(exe_cmd, title)
-            shortcuts[str(max_index)] = {
-                "appid": appid,
-                "AppName": title,
-                "Exe": f'"{exe_cmd}"',
-                "StartDir": start_dir,
-                "icon": "",
-                "ShortcutPath": "",
-                "LaunchOptions": uri,
-                "IsHidden": 0,
-                "AllowDesktopConfig": 1,
-                "AllowOverlay": 1,
-                "OpenVR": 0,
-                "Devkit": 0,
-                "DevkitGameID": "",
-                "DevkitOverrideAppID": 0,
-                "LastPlayTime": 0,
-                "FlatpakAppID": "",
-                "tags": {"0": "Heroic", "1": game["store"]},
-            }
-            existing_titles.add(title_key)
-            added_blob += "\0" + uri_key
-            added_items.append((title, appid))
-            log_lines.append(f"  [+] {title} ({game['store']}) -> {uri}")
+        if not added_items and not self._has_pending_vdf_changes():
+            if close_after:
+                self._close_application()
+                return True
+            if selected_games:
+                messagebox.showinfo(
+                    "Nothing to sync",
+                    "All selected games are already in Steam; no shortcut changes were needed.",
+                )
+            else:
+                messagebox.showinfo("Nothing to sync", "Select pending games or make shortcut changes before saving.")
+            return False
 
-        if not added_items:
-            self.log("No new games were added; the selected games are already in Steam.")
-            return
-        self.log("\n".join(log_lines))
+        if added_items:
+            self.log(f"[SYNC] Queued {len(added_items)} new game(s) in SQLite.")
+            if self.sgdb_auto_download_var.get():
+                self.log("[SteamGridDB] Downloading artwork for the newly selected games...")
+                icon_paths = self._download_art_list(added_items, user_dir)
+                self._update_shortcuts_icons(user_dir, icon_paths)
 
-        buf = io.BytesIO()
-        vdf.binary_dump(data, buf)
-        serialized = buf.getvalue()
+        if not self._write_pending_shortcuts(user_dir):
+            return False
 
-        if shortcuts_path.exists():
-            shutil.copy2(shortcuts_path, config_dir / "shortcuts.vdf.bak")
-            self.log("[BACKUP] Saved as shortcuts.vdf.bak")
+        if added_items:
+            self.log(f"[SUCCESS] Added {len(added_items)} game(s) to Steam account {user_dir.name}.")
+        else:
+            self.log(f"[SUCCESS] Saved pending shortcut changes for Steam account {user_dir.name}.")
 
-        fd, tmp_name = tempfile.mkstemp(dir=str(config_dir), prefix=".shortcuts_", suffix=".tmp")
-        try:
-            with os.fdopen(fd, "wb") as tmp_file:
-                tmp_file.write(serialized)
-            os.replace(tmp_name, shortcuts_path)
-        except Exception as e:
-            if os.path.exists(tmp_name):
-                os.remove(tmp_name)
-            self.log(f"[ERROR] Could not write shortcuts.vdf: {e}")
-            messagebox.showerror("Save failed", str(e))
-            return
-
-        self.log(f"[SUCCESS] Added {len(added_items)} game(s) to Steam account {user_dir.name}.")
-
-        if self.sgdb_auto_download_var.get():
-            self.log("[SteamGridDB] Downloading artwork for the newly added games...")
-            icon_paths = self._download_art_list(added_items, user_dir)
-            self._update_shortcuts_icons(user_dir, icon_paths)
-
-        messagebox.showinfo("Sync complete", f"Added {len(added_items)} game(s) to Steam successfully.")
-        # scan_libraries() already calls refresh_all_games_tab().
+        if close_after:
+            self._close_application()
+            return True
+        messagebox.showinfo(
+            "Sync complete",
+            f"Saved {len(added_items)} new game(s) and pending shortcut changes to Steam.",
+        )
         self.scan_libraries()
+        return True
+
+    def _on_close(self) -> None:
+        """Require an explicit save before closing with pending selections or VDF changes."""
+        if self._has_selected_games() or self._has_pending_vdf_changes():
+            if not messagebox.askyesno(
+                "Save / Sync before closing",
+                "There are selected games or unsaved shortcut changes. Save / Sync them now?\n\n"
+                "Choose No to keep the application open and review the changes.",
+            ):
+                return
+            self.sync_selected(close_after=True)
+            return
+        if messagebox.askyesno("Close Void V", "Close the application?"):
+            self._close_application()
+
+    def _close_application(self) -> None:
+        self.db_conn.close()
+        self.root.destroy()
 
 def parse_cli_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     """Parse command-line arguments and register the available examples."""
@@ -3709,7 +4550,7 @@ def main():
     """Initialize the Tkinter interface and apply startup flags after building the window."""
     args = parse_cli_args()
     root = tk.Tk()
-    app = heroicToSteamApp(root)
+    app = heroicToSteamApp(root, user_id=args.user_id)
 
     # Apply startup flags passed from the terminal.
     if args.quiet_filter:
@@ -3717,10 +4558,6 @@ def main():
     if args.allow_steam_running:
         app.allow_steam_running_var.set(True)
         app.refresh_steam_status()
-
-    if args.user_id and args.user_id in [d.name for d in app.user_dirs]:
-        app.selected_user_var.set(args.user_id)
-        app.scan_libraries()
 
     if args.restore:
         root.after(150, app.restore_library)

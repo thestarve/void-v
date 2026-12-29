@@ -15,13 +15,14 @@ For detailed usage instructions and CLI/GUI workflows, see [`USAGE.md`](USAGE.md
 * **Pending games review workflow:** use **Preview pending games (`--dry-run`)** to see what would be added, inspect unwanted entries, and turn them into custom `JUNK_PATTERNS` filter rules.
 * **Filters & customization:** toggle built-in filter patterns, add custom rules, filter by store (`Epic`, `GOG`, `Amazon`, `Heroic-Sideload`, `Steam shortcut`), and save/reset local preferences.
 * **SteamGridDB (optional & safe):** download artwork (cover, banner, hero, and logo) when syncing or explicitly for selected existing shortcuts—designed to protect existing manual artwork from being overwritten.
-* **All Games tab & Steam Web API:** cross-references locally installed titles with your Steam account via a manual trigger, caches results locally in `cache/steam_owned_cache.json`, and avoids duplicating already installed games (`appmanifest_*.acf`).
-* **Free to Keep:** browse supported GamerPower offers, open the claim link, and track claimed or skipped games using local JSON files.
+* **All Games tab & Steam Web API:** cross-references locally installed titles with your Steam account via a manual trigger, keeps the protected JSON cache in `cache/steam_owned_cache.json`, and indexes its results in `cache/void_v.db`.
+* **Free to Keep:** browse supported GamerPower offers, open the claim link, and track claimed or skipped games in the local SQLite database.
 
 ## Security & Privacy
 
 * **No password or login session collection:** the app never asks for your Steam credentials or cookies.
-* **Local API key storage:** when configured via the app, your API key is stored outside the repository at `~/.config/heroic-to-steam/api_config.json` with restricted file permissions (`0600`).
+* **Local API key storage:** when configured via the app, your API key is stored outside the repository at `~/.config/void_v/steam_web_api_config.json` with restricted file permissions (`0600`).
+* **Local state:** shortcut mirrors, Steam-owned game indexes, and Free to Keep status are stored in SQLite at `cache/void_v.db`; feed responses retain the JSON fallback at `cache/f2k_feed_cache.json`.
 * **Sanitized logs:** error messages and runtime logs are sanitized to prevent exposing sensitive data.
 
 ## Requirements & Running on Linux

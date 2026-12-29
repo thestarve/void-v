@@ -69,7 +69,7 @@ chmod +x ~/.local/share/applications/void-v.desktop
 update-desktop-database ~/.local/share/applications 2>/dev/null || true
 ```
 
-> **Why `cat <<EOF` instead of `sed`?** It writes the exact absolute path of your current folder directly, avoiding broken placeholders or missing slashes. Including `Path=` also ensures relative files like `cache/` and `heroic_to_steam_filters.json` are resolved inside the project directory.
+> **Why `cat <<EOF` instead of `sed`?** It writes the exact absolute path of your current folder directly, avoiding broken placeholders or missing slashes. Including `Path=` also ensures relative files like `cache/` and `JUNK_PATTERNS.json` are resolved inside the project directory.
 
 ### Option B — Manual setup
 
@@ -115,7 +115,7 @@ If **Void V** does not appear in your menu or fails to open when clicked:
 1. Log in to the official Steam developer portal at `https://steamcommunity.com/dev/apikey`.
 2. Register a domain name (for example, `localhost` or `void-v`) and generate your **Steam Web API Key**.
 3. When you trigger the Steam account lookup in the **All Games** tab, **Void V** prompts for the key if it is not yet configured.
-4. The key is stored locally outside the repository at `~/.config/heroic-to-steam/api_config.json` with restricted permissions (`0600`).
+4. The key is stored locally outside the repository at `~/.config/void_v/steam_web_api_config.json` with restricted permissions (`0600`).
 > **Note on game count differences:** The Steam Web API (`GetOwnedGames`) may return fewer titles than the Steam client. Free-to-Play games without recorded playtime, games marked as Private, Family Sharing titles, and certain demos/tools are omitted by the API by design.
 
 ---
@@ -128,15 +128,15 @@ If **Void V** does not appear in your menu or fails to open when clicked:
    * Toggle default filter rules to skip unwanted entries (demos, tools, redistributables, etc.) and save your local preferences.
    * Promote pending unwanted titles directly into custom `JUNK_PATTERNS` rules.
    * Filter by Heroic store (*Epic*, *GOG*, *Amazon*, *Heroic-Sideload*) or choose *Steam shortcut* for non-Heroic shortcuts. Hide `[FILTERED]` log lines or uncheck **Only show games not already in Steam** to include existing shortcuts.
-4. **Add new games:** select pending titles and click **Add selected games to Steam**. Close Steam first (unless you explicitly allow it to be running). Void V creates a `.bak` backup of `shortcuts.vdf` before writing changes. To download artwork for newly added games during this step, enable **Download SteamGridDB artwork when syncing**.
+4. **Save or sync changes:** select pending titles and click **Save / Sync**. Selections and pending changes are stored locally until this action. Close Steam first (unless you explicitly allow it to be running). Void V creates a `.bak` backup of `shortcuts.vdf` before writing changes. To download artwork for newly added games during this step, enable **Download SteamGridDB artwork when syncing**.
 5. **Download artwork for selected games already in Steam:**
    * In the **Sync** tab, uncheck **Only show games not already in Steam** to show existing Heroic titles and other shortcuts in the selected account's `shortcuts.vdf`. Existing rows are unchecked by default.
    * Select the existing games you want and click **Download selected artwork**. This downloads artwork only for selected shortcuts already in Steam; it does not add them again. Selected pending Heroic games are ignored by this action.
-   * Close Steam first so Void V can update the shortcuts file with downloaded icon paths. If Steam is open and running is not allowed, artwork files may download but the shortcuts file is left unchanged.
+   * Close Steam first; downloaded icon paths are queued locally and are written to `shortcuts.vdf` on **Save / Sync**. If Steam is open and running is not allowed, artwork files may download but the shortcut changes stay queued.
 6. **Download artwork for all existing games:** the **SteamGridDB** tab also has **Download artwork for all games already in Steam**, which runs the batch download for shortcuts with a title and AppID in the selected account's `shortcuts.vdf`. Use the Sync-tab action above when you only want a few.
 7. **Restore if needed:** use the **Restore** action to revert `shortcuts.vdf` from its `.bak` backup.
 8. **Browse all games:** open the **All Games** tab to cross-reference locally installed titles with cached Steam account data (`cache/steam_owned_cache.json`).
-9. **Find free-to-keep offers:** open **Free to Keep** and click **Refresh offers** to manually load active GamerPower game offers for Epic, GOG, Amazon/Luna, and Steam. Use **Open** to visit an offer's claim link, then mark it **[Claimed]** or **[Skip]**. Skipped offers return after seven days; the status filters can show or hide Pending, Claimed, and Skip entries.
+9. **Find free-to-keep offers:** open **Free to Keep** to fetch active GamerPower game offers for Epic, GOG, Amazon/Luna, and Steam in the background; **Refresh offers** fetches them again. Use **Open** to visit an offer's claim link, then mark it **[Claimed]** or **[Skip]**. Skipped offers return after seven days; the status filters can show or hide Pending, Claimed, and Skip entries.
 
 ---
 
@@ -185,12 +185,13 @@ python3 void-v.py --restore
 
 ## 6. Local Files & Paths
 
-* **Steam Web API key:** `~/.config/heroic-to-steam/api_config.json` (`0600`)
+* **Steam Web API key:** `~/.config/void_v/steam_web_api_config.json` (`0600`)
+* **SQLite state and shortcut mirror:** `cache/void_v.db` (WAL mode)
 * **Owned games cache:** `cache/steam_owned_cache.json`
 * **Free-to-keep feed cache:** `cache/f2k_feed_cache.json`
-* **Free-to-keep status:** `cache/claimed_list.json` and `cache/skipped_cooldown.json`
+* **Free-to-keep status:** `f2k_state` table in `cache/void_v.db` (legacy status JSON files are migrated)
 * **Backup files:** `*.bak` alongside `shortcuts.vdf` (ignored by Git)
-* **Local filter preferences:** `heroic_to_steam_filters.json` (ignored by Git)
+* **Local filter preferences:** `JUNK_PATTERNS.json` (ignored by Git)
 
 ### Native vs. Flatpak Client Paths
 

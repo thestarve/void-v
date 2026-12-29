@@ -18,7 +18,9 @@ cache/
 mimeinfo.cache
 *.bak
 heroic_to_steam_filters.json
+JUNK_PATTERNS.json
 api_config.json
+steam_web_api_config.json
 
 # Arquivos temporários, logs locais e IDEs
 *.log
